@@ -1,0 +1,13 @@
+# RISC-V, 32 bits. The chip starts with no stack: these two instructions give it
+# one, and everything after is iyi.
+@[Naked]
+fun _start : NoReturn
+  asm("la sp, stack_top
+       j reset" :::: "volatile")
+  while true
+  end
+end
+
+fun reset : NoReturn
+  start_program
+end

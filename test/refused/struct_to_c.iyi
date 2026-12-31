@@ -1,0 +1,12 @@
+# refused: a struct passed to or from C by value: pass a pointer to it
+lib Vendor
+  struct Point
+    x : Int32
+    y : Int32
+  end
+
+  fun draw(point : Point)
+end
+
+point = Vendor::Point.new
+Vendor.draw(point)

@@ -1,0 +1,35 @@
+# The words of the language a small program leans on: enum, case, a union with
+# nil, a block that gives a value back.
+enum Light
+  Off
+  On
+  Blinking
+end
+
+def next_light(light : Light) : Light
+  case light
+  when Light::Off then Light::On
+  when Light::On  then Light::Blinking
+  else                 Light::Off
+  end
+end
+
+def pin_of(name : Int32) : Int32?
+  name == 1 ? 25 : nil
+end
+
+def twice(& : Int32 -> Int32) : Int32
+  (yield 1) + (yield 2)
+end
+
+light = Light::Off
+4.times { light = next_light(light) }
+puts light.value
+puts pin_of(1) || -1
+puts pin_of(2) || -1
+puts twice { |n| n * 10 }
+
+# => 1
+# => 25
+# => -1
+# => 30

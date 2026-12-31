@@ -1,0 +1,27 @@
+# Large values are moved with memcpy and cleared with memset, both written in iyi.
+lib Bytes
+  struct Block
+    words : UInt32[64]
+  end
+end
+
+struct Kept
+  @@a = uninitialized Bytes::Block
+  @@b = uninitialized Bytes::Block
+
+  def self.word(block : Bytes::Block*, n : Int32) : Pointer(UInt32)
+    block.as(Pointer(UInt32)) + n.to_i64
+  end
+
+  def self.run : Nil
+    64.times { |i| word(pointerof(@@a), i).value = i.to_u32 }
+    @@b = @@a
+    sum = 0_u32
+    64.times { |i| sum = sum + word(pointerof(@@b), i).value }
+    puts sum
+  end
+end
+
+Kept.run
+
+# => 2016

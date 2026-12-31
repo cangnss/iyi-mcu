@@ -1,0 +1,43 @@
+# What std/int leaves to iyi's own prelude, which a chip does not have: division,
+# shifts and signs of the four types the prelude writes by hand.
+{% for t in [{"Int32", 32, "-2147483648", "i32"}, {"Int64", 64, "-9223372036854775808", "i64"}, {"UInt64", 64, nil, "u64"}] %}
+  struct {{ t[0].id }}
+    # Rounds toward zero, as iyi does everywhere: -7 // 2 is -3.
+    def //(other : {{ t[0].id }}) : {{ t[0].id }}
+      raise "division by zero" if other == 0
+      {% if t[2] %}
+        raise "arithmetic overflow" if self == {{ t[2].id }}_{{ t[3].id }} && other == -1
+      {% end %}
+      unsafe_div(other)
+    end
+
+    # Takes this number's sign: -7 % 2 is -1.
+    def %(other : {{ t[0].id }}) : {{ t[0].id }}
+      raise "modulo by zero" if other == 0
+      {% if t[2] %}
+        return 0_{{ t[3].id }} if self == {{ t[2].id }}_{{ t[3].id }} && other == -1
+      {% end %}
+      unsafe_mod(other)
+    end
+
+    {% if t[2] %}
+      def - : {{ t[0].id }}
+        0_{{ t[3].id }} - self
+      end
+
+      def abs : {{ t[0].id }}
+        self < 0 ? -self : self
+      end
+
+      def <<(count : Int32) : {{ t[0].id }}
+        return self >> (0 - count) if count < 0
+        count >= {{ t[1] }} ? 0_{{ t[3].id }} : unsafe_shl(count)
+      end
+
+      def >>(count : Int32) : {{ t[0].id }}
+        return self << (0 - count) if count < 0
+        count >= {{ t[1] }} ? (self < 0 ? -1_{{ t[3].id }} : 0_{{ t[3].id }}) : unsafe_shr(count)
+      end
+    {% end %}
+  end
+{% end %}

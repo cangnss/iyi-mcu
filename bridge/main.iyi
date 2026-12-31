@@ -1,0 +1,104 @@
+# iyi-mcu's bridge: an iyi program in, LLVM's text for a microcontroller out.
+#
+#   bridge PROGRAM.iyi --core cortex-m3 -o OUT.ll
+#   bridge PROGRAM.ir  --core rv32imc   -o OUT.ll
+#
+# iyi's own compiler, built into this tool, reads the program, checks it and
+# writes its IR. That text is then read back and written as LLVM's. The IR is the
+# border: the day `iyi build` writes it for these chips, the first half goes.
+module main
+
+import compiler/ir/parser::{parse, IrParseError}
+import compiler/ir/module::{Module}
+import compiler/ir/verifier::{verify}
+import compiler/ir/opt/pipeline::{OptTier}
+import compiler/compiler::{Compiler, CompilerConfig}
+import compiler/loader::{Loader}
+import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
+import compiler/foundation/errors::{ErrorTelling}
+import compiler/foundation/working_dir::{settle_working_dir}
+import std/file
+import llvm_text::{Core, write_llvm}
+
+module Bridge
+  # 32 bits, and no system named: of what iyi's compiler knows, the nearest.
+  NEAREST = "wasm32-unknown-unknown"
+
+  def self.stop(why : String) : NoReturn
+    STDERR.puts why
+    exit(1)
+  end
+
+  def self.run : Nil
+    # Typing a program nests deeply; iyi's own tools ask for the same.
+    IyiFiber.stack_bytes = 1073741824_u64
+    if refusal = set_collector_growth
+      stop(refusal)
+    end
+    input = ""
+    output = ""
+    core_name = ""
+    args = Program.args
+    i = 0
+    while i < args.size
+      case args[i]
+      when "-o"
+        output = args[i + 1]? || ""
+        i = i + 2
+      when "--core"
+        core_name = args[i + 1]? || ""
+        i = i + 2
+      else
+        stop("bridge: unknown argument #{args[i]}") if !input.empty? || args[i].starts_with?("-")
+        input = args[i]
+        i = i + 1
+      end
+    end
+    names = Core.all.map { |c| c.name }.join(", ")
+    stop("usage: bridge PROGRAM.iyi --core CORE -o OUT.ll\ncores: #{names}") if input.empty? || output.empty?
+    core = Core.named(core_name)
+    stop("bridge: no core \"#{core_name}\". There is: #{names}") if core.nil?
+    stop("bridge: no such file: #{input}") unless File.exists?(input)
+
+    ir = input
+    if input.ends_with?(".iyi")
+      ir = output + ".ir"
+      compile(input, ir)
+    end
+    parsed = parse(File.read(ir))
+    stop("bridge: #{ir}: #{parsed.to_s}") if parsed.is_a?(IrParseError)
+    mod = parsed.as(Module)
+    broken = verify(mod)
+    stop("bridge: #{ir}: #{broken[0].message}") unless broken.empty?
+
+    written = write_llvm(mod, core.as(Core))
+    unless written.refused.empty?
+      stop("This program needs what #{core_name} cannot be given yet:\n" + written.refused.map { |r| "  - #{r}" }.join("\n"))
+    end
+    File.write(output, written.text)
+  end
+
+  # Runs iyi's compiler up to its IR, and stops with its own words on an error.
+  def self.compile(input : String, ir : String) : Nil
+    config = CompilerConfig.new(ir, NEAREST, false)
+    config.opt_tier = OptTier::Release
+    config.release = true
+    config.debug_lines = false
+    config.debug_info = false
+    config.tell_errors = true
+    ErrorTelling.on = true
+    config.color = false
+    loader = Loader.new
+    loader.load_prelude = false
+    compiler = Compiler.new(config, loader)
+    compiler.emit_ir = true
+    compiler.compile(input)
+    if refusal = compiler.refusal
+      stop(compiler.error_text || refusal)
+    end
+  end
+end
+
+clear_dead_stack
+settle_working_dir
+Bridge.run

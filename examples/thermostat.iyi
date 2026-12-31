@@ -1,0 +1,33 @@
+# Heats up one step at a time and says when the lamp would be on.
+LIMIT = 300
+
+struct Oven
+  @@heat : Int32 = 285
+
+  def self.heat : Int32
+    @@heat
+  end
+
+  def self.warm(by : Int32) : Nil
+    @@heat = @@heat + by
+  end
+end
+
+puts "iyi, on a chip with nothing under it"
+
+6.times do |i|
+  Oven.warm 5
+  print "step "
+  print i + 1
+  print ": heat "
+  print Oven.heat
+  puts Oven.heat > LIMIT ? ", lamp on" : ", lamp off"
+end
+
+# => iyi, on a chip with nothing under it
+# => step 1: heat 290, lamp off
+# => step 2: heat 295, lamp off
+# => step 3: heat 300, lamp off
+# => step 4: heat 305, lamp on
+# => step 5: heat 310, lamp on
+# => step 6: heat 315, lamp on

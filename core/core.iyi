@@ -1,0 +1,180 @@
+# What every program for a chip starts from: no operating system, no heap and no
+# collector under it. The board gives the two things this file cannot know: how
+# to write one byte (Board.write) and how to stop (Board.stop).
+@[Unsafe("the memory of the chip itself: registers, and the words start-up and memcpy move")]
+require "iyi/primitives"
+require "iyi/macros"
+require "iyi/enum"
+require "iyi/object"
+require "./numbers"
+import std/int
+
+struct Int32
+  # Calls the block with 0, 1, 2 ... and stops before this number.
+  def times(& : Int32 -> Nil) : Nil
+    i = 0
+    while i < self
+      yield i
+      i = i &+ 1
+    end
+  end
+end
+
+class String
+  def bytesize : Int32
+    (self.as(Pointer(Int32)) + 1_i64).value
+  end
+
+  def each_byte(& : UInt8 -> Nil) : Nil
+    bytes = self.as(Pointer(UInt8)) + 12_i64
+    bytesize.times { |i| yield (bytes + i.to_i64).value }
+  end
+end
+
+# A register of a peripheral. Reading or writing one is something the chip does,
+# so none is left out, joined with another or moved past another.
+struct Register
+  def initialize(@address : UInt64)
+  end
+
+  def value : UInt32
+    IyiAtomic.load(Pointer(UInt32).new(@address), :not_atomic, true)
+  end
+
+  def value=(value : UInt32) : Nil
+    IyiAtomic.store(Pointer(UInt32).new(@address), value, :not_atomic, true)
+  end
+end
+
+# The same, one byte wide.
+struct ByteRegister
+  def initialize(@address : UInt64)
+  end
+
+  def value : UInt8
+    IyiAtomic.load(Pointer(UInt8).new(@address), :not_atomic, true)
+  end
+
+  def value=(value : UInt8) : Nil
+    IyiAtomic.store(Pointer(UInt8).new(@address), value, :not_atomic, true)
+  end
+end
+
+# ---- writing to whoever listens ----
+
+def print(text : String) : Nil
+  text.each_byte { |byte| Board.write(byte) }
+end
+
+def print(number : Int32) : Nil
+  if number < 0
+    Board.write(45_u8)
+    print_digits(0_u32 &- number.unsafe_to_u32)
+  else
+    print_digits(number.unsafe_to_u32)
+  end
+end
+
+def print(number : UInt32) : Nil
+  print_digits(number)
+end
+
+def print(yes : Bool) : Nil
+  print(yes ? "true" : "false")
+end
+
+def print_digits(number : UInt32) : Nil
+  print_digits(number // 10_u32) if number > 9_u32
+  Board.write((48_u32 &+ number % 10_u32).unsafe_to_u8)
+end
+
+def puts(line : String | Int32 | UInt32 | Bool) : Nil
+  print line
+  Board.write(10_u8)
+end
+
+# ---- when something is wrong ----
+
+# Says why and stops. On an emulator the run then counts as failed.
+def panic(why : String) : NoReturn
+  print "panic: "
+  puts why
+  Board.stop(false)
+end
+
+# The word iyi has for it, which std/int uses: for a division by zero, or a
+# number that does not fit.
+def raise(why : String) : NoReturn
+  panic(why)
+end
+
+# The compiler calls this where a sum does not fit its type.
+fun __crystal_raise_overflow : NoReturn
+  panic("arithmetic overflow")
+end
+
+# ---- what LLVM expects to find ----
+
+fun memcpy(to : UInt8*, from : UInt8*, count : UInt32) : UInt8*
+  i = 0_u32
+  while i < count
+    (to + i.to_i64).value = (from + i.to_i64).value
+    i = i &+ 1_u32
+  end
+  to
+end
+
+fun memmove(to : UInt8*, from : UInt8*, count : UInt32) : UInt8*
+  return memcpy(to, from, count) if to.address <= from.address
+  i = count
+  while i > 0_u32
+    i = i &- 1_u32
+    (to + i.to_i64).value = (from + i.to_i64).value
+  end
+  to
+end
+
+fun memset(to : UInt8*, byte : Int32, count : UInt32) : UInt8*
+  i = 0_u32
+  while i < count
+    (to + i.to_i64).value = byte.unsafe_to_u8
+    i = i &+ 1_u32
+  end
+  to
+end
+
+# ---- before the program ----
+
+# Names the linker script gives. Only their addresses mean something.
+lib Memory
+  $data_from : UInt32
+  $data_start : UInt32
+  $data_end : UInt32
+  $bss_start : UInt32
+  $bss_end : UInt32
+end
+
+lib Program
+  # The top level of the program. The bridge makes it.
+  fun iyi_top_level
+end
+
+# Memory holds nothing yet: this puts the first values of the variables in place
+# and clears the rest. Until it is done no variable may be used. The accesses are
+# a register's, so that the loops stay loops.
+def start_program : NoReturn
+  from = pointerof(Memory.data_from).address
+  to = pointerof(Memory.data_start).address
+  while to < pointerof(Memory.data_end).address
+    Register.new(to).value = Register.new(from).value
+    from = from &+ 4_u64
+    to = to &+ 4_u64
+  end
+  to = pointerof(Memory.bss_start).address
+  while to < pointerof(Memory.bss_end).address
+    Register.new(to).value = 0_u32
+    to = to &+ 4_u64
+  end
+  Program.iyi_top_level
+  Board.stop(true)
+end

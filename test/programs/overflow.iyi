@@ -1,0 +1,15 @@
+# A sum that does not fit stops the program, in a small build too.
+# ends: 1
+struct Kept
+  @@n : Int32 = 2147483640
+
+  def self.add : Nil
+    @@n = @@n + 5
+    puts @@n
+  end
+end
+
+3.times { Kept.add }
+
+# => 2147483645
+# => panic: arithmetic overflow

@@ -1,0 +1,22 @@
+# LLVM writes a 32-bit float as a double: a wrong bit there is a wrong number here.
+struct Kept
+  @@third : Float32 = 0.33333334_f32
+  @@tiny : Float32 = 1.0e-40_f32
+  @@under : Float32 = -2.5_f32
+
+  def self.bits(value : Float32*) : UInt32
+    Register.new(value.address).value
+  end
+
+  def self.show : Nil
+    puts bits(pointerof(@@third))
+    puts bits(pointerof(@@tiny))
+    puts bits(pointerof(@@under))
+  end
+end
+
+Kept.show
+
+# => 1051372203
+# => 71362
+# => 3223322624

@@ -1,0 +1,155 @@
+#!/bin/sh
+# Builds and runs iyi programs for microcontrollers.
+#
+#   ./mcu setup                        gets iyi's compiler and builds the bridge (once)
+#   ./mcu run PROGRAM.iyi [BOARD]      builds the program and runs it
+#   ./mcu build PROGRAM.iyi [BOARD]    builds it and says how much room it takes
+#   ./mcu test                         runs every test on every board
+#   ./mcu doctor                       says which tools are missing
+#   ./mcu boards                       lists the boards
+set -eu
+
+root=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
+work=$root/.build
+compiler=$work/compiler
+bridge=$work/bridge
+
+# The compiler's source is taken at one commit: its IR may change with any other.
+iyi_commit=510ea8d857a18aef8c98a402ad90b66affc8ef80
+default_board=qemu-cortex-m3
+
+die() { printf 'mcu: %s\n' "$*" >&2; exit 1; }
+
+# A tool's path: on PATH, where Homebrew hides LLVM, or with a version in its name.
+tool() {
+  for name in "$1" "$1-22" "$1-21" "$1-20" "$1-19" "$1-18"; do
+    for place in /opt/homebrew/opt/llvm/bin /opt/homebrew/opt/lld/bin /usr/local/opt/llvm/bin /usr/local/opt/lld/bin; do
+      [ -x "$place/$name" ] && { printf '%s\n' "$place/$name"; return 0; }
+    done
+    command -v "$name" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+need() { tool "$1" || die "$1 is missing. ./mcu doctor says how to get it"; }
+
+boards() { for b in "$root"/boards/*/; do basename "$b"; done; }
+
+doctor() {
+  missing=0
+  for t in clang ld.lld llvm-size qemu-system-arm qemu-system-riscv32 git curl tar; do
+    if path=$(tool "$t"); then
+      printf '  ok       %-20s %s\n' "$t" "$path"
+    else
+      printf '  MISSING  %s\n' "$t"; missing=1
+    fi
+  done
+  if c=$(tool clang); then
+    for target in thumbv7m-none-eabi riscv32-none-elf; do
+      if printf 'int x;' | "$c" --target=$target -x c -c - -o /dev/null 2>/dev/null; then
+        printf '  ok       clang makes code for %s\n' "$target"
+      else
+        printf '  MISSING  this clang makes no code for %s\n' "$target"; missing=1
+      fi
+    done
+  fi
+  if [ -x "$bridge" ]; then echo "  ok       the bridge"; else echo "  MISSING  the bridge: ./mcu setup"; fi
+  [ $missing = 0 ] && return 0
+  echo
+  case "$(uname -s)" in
+    Darwin) echo "To get the tools:  brew install llvm lld qemu" ;;
+    *) echo "To get the tools (Debian, Ubuntu):  sudo apt install clang lld llvm qemu-system-arm qemu-system-misc git curl" ;;
+  esac
+  return 1
+}
+
+# The compiler at that commit, with bridge/compiler.patch on it.
+fetch_compiler() {
+  at="$iyi_commit $(cksum <"$root/bridge/compiler.patch")"
+  [ "$(cat "$compiler/.at" 2>/dev/null || true)" = "$at" ] && return 0
+  echo "Getting iyi's compiler, commit $iyi_commit"
+  mkdir -p "$compiler"
+  (
+    cd "$compiler"
+    [ -d .git ] || git init -q
+    git fetch -q --depth 1 https://github.com/iyilang/iyi.git "$iyi_commit"
+    git checkout -q --force FETCH_HEAD
+    git apply "$root/bridge/compiler.patch"
+    printf '%s\n' "$at" >.at
+  ) || die "could not get iyi's compiler"
+}
+
+setup() {
+  fetch_compiler
+  echo "Building the bridge: about a minute, and up to 7 GB of memory"
+  mkdir -p "$work/new"
+  # An empty first word: the release of iyi that the compiler's own seed.lock
+  # names. It is fetched and checked against its checksum, never the one on PATH.
+  sh "$compiler/scripts/stage.sh" "${MCU_IYI:-}" "$work/new/bridge" "$root/bridge/main.iyi" seed ||
+    die "the bridge was not built"
+  mv "$work/new/bridge" "$bridge"
+  echo "Ready. Try:  ./mcu run examples/thermostat.iyi"
+}
+
+# build PROGRAM BOARD: leaves $out/program.elf
+build() {
+  program=$1 board=$2
+  [ -x "$bridge" ] || die "the bridge is not built yet: ./mcu setup"
+  [ -f "$program" ] || die "no such file: $program"
+  [ -f "$root/boards/$board/board.conf" ] || die "no board \"$board\". There is: $(boards | tr '\n' ' ')"
+  program=$(CDPATH= cd "$(dirname "$program")" && pwd -P)/$(basename "$program")
+  . "$root/boards/$board/board.conf"
+  cc=$(need clang) ld=$(need ld.lld)
+  out=$work/$board/$(basename "$program" .iyi)
+  mkdir -p "$out"
+  rm -f "$out/program.elf"
+  # The board first, then the program: the program finds everything there.
+  up=$(printf '%s' "$out" | sed 's/[^/]//g; s#/#../#g')
+  printf 'require "%s%s"\nrequire "%s%s"\n' "$up" "${root#/}/boards/$board/board" "$up" "$(printf '%s' "${program#/}" | sed 's/\.iyi$//')" >"$out/entry.iyi"
+  IYI_PATH=$compiler/src IYI_CACHE_DIR=$work/cache "$bridge" "$out/entry.iyi" --core "$core" -o "$out/program.ll" || return 1
+  # Flash is what a chip runs out of first: -Oz.
+  "$cc" $clang -Oz -ffunction-sections -fdata-sections -c "$out/program.ll" -o "$out/program.o" || return 1
+  "$ld" --gc-sections -T "$root/boards/$board/board.ld" "$out/program.o" -o "$out/program.elf" 2>"$out/linker.txt" && return 0
+  cat "$out/linker.txt" >&2
+  if grep -Eq 'undefined symbol: __(aeabi_|[a-z]*[sdt][if][0-9]?)' "$out/linker.txt"; then
+    echo "mcu: this chip cannot divide 64-bit numbers or compute with floats by itself, and iyi-mcu does not do it in its place yet. Int32 works." >&2
+  fi
+  return 1
+}
+
+# Runs what was built, for ten seconds at most: a program for a chip may never end.
+emulate() {
+  set -- $emulator
+  machine=$(need "$1"); shift
+  "$machine" "$@" -nographic -monitor none -serial stdio -kernel "$out/program.elf" </dev/null 2>"$out/emulator.txt" &
+  running=$!
+  # QEMU ends well when it is stopped from outside, so the file says it was.
+  rm -f "$out/stopped"
+  ( sleep "${MCU_SECONDS:-10}"; : >"$out/stopped"; kill $running 2>/dev/null ) >/dev/null 2>&1 &
+  watch=$!
+  code=0; wait $running 2>/dev/null || code=$?
+  kill $watch 2>/dev/null || true
+  wait $watch 2>/dev/null || true
+  [ ! -f "$out/stopped" ] || code=143
+  return $code
+}
+
+sizes() {
+  "$(need llvm-size)" "$out/program.elf" | awk 'NR == 2 { printf "%s: %d bytes of flash, %d bytes of memory\n", board, $1 + $2, $2 + $3 }' board="$board"
+}
+
+command=${1:-help}
+[ $# = 0 ] || shift
+case "$command" in
+  setup) setup ;;
+  doctor) doctor ;;
+  boards) boards ;;
+  build) [ $# -ge 1 ] || die "which program?"; build "$1" "${2:-$default_board}"; sizes ;;
+  run)
+    [ $# -ge 1 ] || die "which program?"
+    build "$1" "${2:-$default_board}"
+    sizes
+    emulate || { code=$?; [ $code != 143 ] || echo "mcu: stopped after ${MCU_SECONDS:-10} seconds"; exit $code; } ;;
+  test) . "$root/test/run.sh" ;;
+  *) sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+esac

@@ -1,0 +1,11 @@
+# refused: Int32 works.
+struct Kept
+  @@heat : Float64 = 21.5
+
+  def self.warm : Bool
+    @@heat = @@heat * 1.5
+    @@heat > 30.0
+  end
+end
+
+puts Kept.warm

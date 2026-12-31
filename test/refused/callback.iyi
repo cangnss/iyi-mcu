@@ -1,0 +1,14 @@
+# refused: a struct passed to or from C by value: pass a pointer to it
+lib Vendor
+  struct Point
+    x : Int32
+    y : Int32
+  end
+end
+
+# C would call this one.
+fun moved(point : Vendor::Point) : Int32
+  point.x + point.y
+end
+
+puts 1

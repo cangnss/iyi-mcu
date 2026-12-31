@@ -1,0 +1,14 @@
+# A constant that is computed gets its value before the program starts. Without
+# that it reads 0, and nothing says so.
+def twice(n : Int32) : Int32
+  n &* 2
+end
+
+SEVEN = 7
+TABLE = 3 &* twice(SEVEN)
+
+puts SEVEN
+puts TABLE
+
+# => 7
+# => 42

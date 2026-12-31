@@ -1,0 +1,11 @@
+# refused: a new object, and there is no memory to make one in
+class Lamp
+  def initialize(@pin : Int32)
+  end
+
+  def pin : Int32
+    @pin
+  end
+end
+
+puts Lamp.new(5).pin

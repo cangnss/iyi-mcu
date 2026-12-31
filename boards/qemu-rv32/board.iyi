@@ -1,0 +1,17 @@
+# QEMU's "virt" machine with a 32-bit RISC-V core. No such chip is sold: it is
+# here to run programs on the second kind of processor.
+require "../../core/core"
+require "../../arch/riscv/riscv"
+
+struct Board
+  def self.write(byte : UInt8) : Nil
+    ByteRegister.new(0x10000000_u64).value = byte
+  end
+
+  # The machine's test device ends the emulator.
+  def self.stop(well : Bool) : NoReturn
+    Register.new(0x00100000_u64).value = well ? 0x5555_u32 : 0x13333_u32
+    while true
+    end
+  end
+end

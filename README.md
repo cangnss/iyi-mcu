@@ -1,0 +1,89 @@
+# iyi-mcu
+
+*[Türkçe](README.tr.md)*
+
+Programs for microcontrollers in [iyi](https://iyi.dev): no operating system, no garbage collector and no C under them.
+
+> **An early experiment.** Programs run in an emulator, on two kinds of processor. Nothing has run on a real chip yet.
+
+```crystal
+struct Oven
+  @@heat : Int32 = 285
+
+  def self.warm(by : Int32) : Nil
+    @@heat = @@heat + by
+  end
+
+  def self.heat : Int32
+    @@heat
+  end
+end
+
+6.times do |i|
+  Oven.warm 5
+  print "step "
+  print i + 1
+  puts Oven.heat > 300 ? ": lamp on" : ": lamp off"
+end
+```
+
+## Try it
+
+On a Mac:
+
+```bash
+brew install llvm lld qemu
+./mcu setup
+./mcu run examples/thermostat.iyi
+```
+
+On Debian or Ubuntu the first line is `sudo apt install clang lld llvm qemu-system-arm qemu-system-misc git curl`.
+
+`setup` runs once. It takes about a minute after the downloads, and up to 7 GB of memory. An installed iyi is not needed and not touched.
+
+| Command | What it does |
+|---|---|
+| `./mcu run PROGRAM.iyi [BOARD]` | builds the program and runs it |
+| `./mcu build PROGRAM.iyi [BOARD]` | builds it and says how much room it takes |
+| `./mcu test` | runs every test on every board |
+| `./mcu doctor` | says which tools are missing |
+| `./mcu boards` | lists the boards |
+
+| Board | Processor |
+|---|---|
+| `qemu-cortex-m3` (used when none is named) | ARM Cortex-M3, in the emulator |
+| `qemu-rv32` | 32-bit RISC-V, in the emulator |
+
+## How it works
+
+iyi's compiler makes code for computers, and refuses microcontrollers. But before machine code it writes the program in an in-between form, its IR. iyi-mcu takes that and has LLVM do the rest:
+
+```
+program.iyi ── iyi's compiler ──> IR ── bridge ──> LLVM ──> program for the chip
+```
+
+The bridge has one rule: what it does not know, it refuses by name. A program that is built does what it says, or stops and says why.
+
+| Folder | What is in it |
+|---|---|
+| `bridge/` | iyi's compiler as a library, and the part that writes LLVM's text |
+| `core/` | what every program has: `puts`, `times`, registers, panics, start-up |
+| `arch/` | what belongs to a processor: ARM, RISC-V |
+| `boards/` | what belongs to a board: its memory, its serial port |
+| `docs/embedded/` | the study this work started from |
+
+iyi's compiler is taken at one commit, because its IR may change with any other. `bridge/compiler.patch` changes one line of that copy, so that a struct handed to C is seen and refused.
+
+## What it cannot do yet
+
+- Run on a real board.
+- Make objects: `.new` of a class, `Array`, `Hash`, and strings with `#{}` need memory to be made in. They are refused.
+- Compute with `Float32` or `Float64`, or divide `Int64` numbers. These are refused when the program is linked.
+- Pass a struct to C by value. Pass a pointer to it.
+- Show source lines in a debugger.
+
+A variable that an interrupt changes too must be read and written through `Register`. Nothing checks this for you: `test/programs/interrupt.iyi` shows how.
+
+## License
+
+Apache-2.0

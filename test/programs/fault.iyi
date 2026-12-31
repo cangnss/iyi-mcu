@@ -1,0 +1,9 @@
+# An instruction the chip does not have: it calls the fault's function.
+# only: qemu-cortex-m3
+# ends: 1
+puts "before"
+asm("udf #0" :::: "volatile")
+puts "after"
+
+# => before
+# => panic: an interrupt or fault with no function for it

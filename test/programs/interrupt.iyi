@@ -1,0 +1,22 @@
+# The timer calls an iyi function while the program sleeps.
+# only: qemu-cortex-m3
+struct Count
+  @@n : UInt32 = 0_u32
+
+  # The interrupt and the program share it, so both go through a register's access.
+  def self.cell : Register
+    Register.new(pointerof(@@n).address)
+  end
+end
+
+fun tick : Nil
+  Count.cell.value = Count.cell.value + 1_u32
+end
+
+SysTick.start(Board::CLOCK // 1000_u32)
+while Count.cell.value < 5_u32
+  wait_for_interrupt
+end
+puts "five ticks"
+
+# => five ticks

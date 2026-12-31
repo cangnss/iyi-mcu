@@ -1,0 +1,13 @@
+diff --git a/src/compiler/lower/c_abi.iyi b/src/compiler/lower/c_abi.iyi
+index 3bb321f..93ba461 100644
+--- a/src/compiler/lower/c_abi.iyi
++++ b/src/compiler/lower/c_abi.iyi
+@@ -227,7 +227,7 @@ private class Shapes
+     return registers(parts) if parts
+     # Only System V has the bytes in the argument area; everywhere else the address of the caller's copy is an argument.
+     attributes = [] of Attribute
+-    attributes << Attribute.new("byval", 0_u64, nil, ir) if @abi == Abi::SysV
++    attributes << Attribute.new("byval", 0_u64, nil, ir) if @abi == Abi::SysV || @abi == Abi::Wasm32 # iyi-mcu: tells the bridge
+     CPass.new(@types.ptr(0), true, ir, attributes)
+   end
+ 

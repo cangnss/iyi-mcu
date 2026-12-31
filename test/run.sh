@@ -1,0 +1,30 @@
+# Every program of test/programs runs on every board, and must print what its
+# last comment lines say (`# => line`). Every program of test/refused must be
+# refused with the words after `# refused:`. Read by ../mcu.
+passed=0 failed=0
+result() {
+  if [ "$1" = 0 ]; then passed=$((passed + 1)); printf '  ok      %s\n' "$2"
+  else failed=$((failed + 1)); printf '  FAILED  %s\n' "$2"; [ -z "${3:-}" ] || sed 's/^/          /' "$3"; fi
+}
+mkdir -p "$work"
+for b in $(boards); do
+  for p in "$root"/test/programs/*.iyi "$root"/examples/*.iyi; do
+    name="$b: $(basename "$p" .iyi)"
+    only=$(sed -n 's/^# only: //p' "$p")
+    [ -z "$only" ] || [ "$only" = "$b" ] || continue
+    ends=$(sed -n 's/^# ends: //p' "$p")
+    sed -n 's/^# => \{0,1\}//p' "$p" >"$work/wanted"
+    if ! build "$p" "$b" >"$work/said" 2>&1; then result 1 "$name (was not built)" "$work/said"; continue; fi
+    code=0; emulate >"$work/got" || code=$?
+    diff "$work/wanted" "$work/got" >"$work/diff" && [ $code = "${ends:-0}" ] && ok=0 || ok=1
+    [ $ok = 0 ] || printf 'exit code %s, wanted %s\n' $code "${ends:-0}" >>"$work/diff"
+    result $ok "$name" "$work/diff"
+  done
+done
+for p in "$root"/test/refused/*.iyi; do
+  if build "$p" "$default_board" >"$work/said" 2>&1; then result 1 "refused: $(basename "$p" .iyi) (it was built)"; continue; fi
+  grep -qF "$(sed -n 's/^# refused: //p' "$p")" "$work/said" && ok=0 || ok=1
+  result $ok "refused: $(basename "$p" .iyi)" "$work/said"
+done
+printf '%s passed, %s failed\n' $passed $failed
+[ $failed = 0 ]

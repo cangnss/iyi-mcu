@@ -1,0 +1,11 @@
+# refused: a 128-bit number: the widest here is 64 bits
+struct Kept
+  @@n : Int128 = 5_i128
+
+  def self.n : Int32
+    @@n = @@n &* @@n
+    @@n.unsafe_to_i32
+  end
+end
+
+puts Kept.n

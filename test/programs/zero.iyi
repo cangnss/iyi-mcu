@@ -1,0 +1,12 @@
+# ends: 1
+struct Kept
+  @@n : Int32 = 0
+
+  def self.n : Int32
+    @@n
+  end
+end
+
+puts 10 // Kept.n
+
+# => panic: division by zero

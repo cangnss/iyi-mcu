@@ -1,0 +1,599 @@
+module llvm_text
+
+import compiler/ir/types::{IrType, TypeKind}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, CallConv, CallAux, AsmAux, AsmDialect, GepAux, MemAux, IntrinsicAux, Ordering, Attribute, IntPredicate, RealPredicate}
+import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
+import compiler/ir/module::{Module}
+import compiler/ir/intrinsics::{IntrinsicId, intrinsic_name}
+
+# Writes a module of iyi's compiler as LLVM's text, for a chip that iyi has no
+# back end for.
+#
+# One rule holds everywhere in this file: what it does not know, it refuses by
+# name. A construct passed on unread would be a program that does something else.
+
+# A core LLVM makes code for, and how it lays out memory. Integers wider than
+# 64 bits are refused, so iyi's wasm32 layout and these agree on every type.
+pub class Core
+  getter name : String
+  getter triple : String
+  getter layout : String
+
+  def initialize(@name : String, @triple : String, @layout : String)
+  end
+
+  def self.all : Array(Core)
+    arm = "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64"
+    [
+      Core.new("cortex-m3", "thumbv7m-none-unknown-eabi", arm),
+      Core.new("cortex-m33", "thumbv8m.main-none-unknown-eabi", arm),
+      Core.new("rv32imc", "riscv32-none-unknown-elf", "e-m:e-p:32:32-i64:64-n32-S128"),
+    ]
+  end
+
+  def self.named(name : String) : Core?
+    all.find { |core| core.name == name }
+  end
+end
+
+# What came of a module: LLVM's text, or why there is none.
+pub class Written
+  getter text : String
+  getter refused : Array(String)
+
+  def initialize(@text : String, @refused : Array(String))
+  end
+end
+
+pub def write_llvm(mod : Module, core : Core) : Written
+  LlvmWriter.new(mod, core).write
+end
+
+class LlvmWriter
+  # The function iyi puts a program's top level in: it gives computed constants
+  # their values, so nothing may run before it.
+  TOP_LEVEL = "__crystal_main"
+  # What start-up code calls it by.
+  ENTRY = "iyi_top_level"
+
+  # What the compiler calls for `.new` of a class. A chip has no heap here, and
+  # beside a C library that has one the call would link and go unseen.
+  HEAP = ["malloc", "calloc", "realloc", "__iyi_new", "__iyi_new_atomic"]
+
+  @where : String
+
+  def initialize(@module : Module, @core : Core)
+    @refused = [] of String
+    @where = "the module"
+    @numbers = Hash(Value, Int32).new
+    @intrinsics = Hash(String, String).new
+  end
+
+  def write : Written
+    body = String.build do |io|
+      @module.globals.each { |g| io << global(g) << "\n" }
+      io << "\n"
+      @module.functions.each { |f| io << function(f) << "\n" unless f.name == ENTRY }
+    end
+    text = String.build do |io|
+      io << "source_filename = " << quote(@module.name) << "\n"
+      io << "target datalayout = " << quote(@core.layout) << "\n"
+      io << "target triple = " << quote(@core.triple) << "\n\n"
+      @module.types.named.each { |t| io << type(t) << " = type " << (t.opaque? ? "opaque" : struct_body(t)) << "\n" }
+      io << body
+      io << entry
+      @intrinsics.keys.each { |name| io << @intrinsics[name] << "\n" }
+    end
+    Written.new(text, @refused)
+  end
+
+  # Says once, for each place, what cannot be written. The text goes on, so that
+  # one run tells everything that is wrong.
+  def refuse(what : String) : String
+    said = "#{@where}: #{what}"
+    @refused << said unless @refused.includes?(said)
+    "<refused>"
+  end
+
+  def entry : String
+    top = @module.functions.find { |f| f.name == TOP_LEVEL }
+    return "" unless top
+    "define void @#{ENTRY}() nounwind {\n  call void @#{TOP_LEVEL}(i32 0, ptr null)\n  ret void\n}\n\n"
+  end
+
+  # ---- names and types ----
+
+  # LLVM's string: every byte that is not plain text is `\HH`.
+  def quote(text : String) : String
+    String.build do |io|
+      io << '"'
+      i = 0
+      while i < text.bytesize
+        b = text.byte_at(i)
+        if b < 32_u8 || b >= 127_u8 || b == 34_u8 || b == 92_u8
+          io << "\\" << hex(b.to_i64, 2)
+        else
+          io << b.to_i32.unsafe_chr
+        end
+        i = i + 1
+      end
+      io << '"'
+    end
+  end
+
+  def hex(value : Int64, digits : Int32) : String
+    String.build do |io|
+      shift = (digits - 1) * 4
+      while shift >= 0
+        io << "0123456789ABCDEF"[((value >> shift) & 15_i64).to_i32]
+        shift = shift - 4
+      end
+    end
+  end
+
+  def type(t : IrType) : String
+    case t.kind
+    when TypeKind::Void then "void"
+    when TypeKind::Int
+      return refuse("a #{t.bits}-bit number: the widest here is 64 bits") if t.bits > 64
+      "i#{t.bits}"
+    when TypeKind::Float
+      return "float" if t.bits == 32
+      return "double" if t.bits == 64
+      refuse("a #{t.bits}-bit float")
+    when TypeKind::Ptr
+      return refuse("a pointer in address space #{t.address_space}") unless t.address_space == 0
+      "ptr"
+    when TypeKind::Struct
+      name = t.name
+      name ? "%" + quote(name) : struct_body(t)
+    when TypeKind::Array then "[#{t.count} x #{type(t.element_type)}]"
+    when TypeKind::Func
+      parts = t.param_types.map { |p| type(p) }
+      parts << "..." if t.varargs?
+      "#{type(t.return_type)} (#{parts.join(", ")})"
+    else
+      refuse("a value of type #{t.to_s}")
+    end
+  end
+
+  def struct_body(t : IrType) : String
+    inner = t.struct_element_types.map { |f| type(f) }.join(", ")
+    t.packed_struct? ? "<{ #{inner} }>" : "{ #{inner} }"
+  end
+
+  # ---- globals ----
+
+  def global(g : Global) : String
+    @where = "the global #{g.name}"
+    refuse("a variable of each thread") unless g.tls == TlsModel::None
+    init = g.initializer
+    String.build do |io|
+      io << "@" << quote(g.name) << " = " << linkage(g.linkage, init.nil?) << visibility(g.visibility)
+      io << "unnamed_addr " if g.unnamed_addr
+      io << (g.constant ? "constant " : "global ") << type(g.value_type)
+      io << " " << bare(init) if init
+      if section = g.section
+        io << ", section " << quote(section)
+      end
+      io << ", align " << g.alignment.to_s if g.alignment != 0
+    end
+  end
+
+  def linkage(l : Linkage, declared : Bool) : String
+    case l
+    when Linkage::External    then declared ? "external " : ""
+    when Linkage::Internal    then "internal "
+    when Linkage::Private     then "private "
+    when Linkage::LinkOnceOdr then "linkonce_odr "
+    when Linkage::Weak        then "weak "
+    else                           "extern_weak "
+    end
+  end
+
+  def visibility(v : Visibility) : String
+    case v
+    when Visibility::Hidden    then "hidden "
+    when Visibility::Protected then "protected "
+    else                            ""
+    end
+  end
+
+  # ---- functions ----
+
+  def function(f : Function) : String
+    @where = f.name
+    @numbers = Hash(Value, Int32).new
+    f.params.each { |p| number(p) if p.name.empty? }
+    f.blocks.each { |b| b.insts.each { |i| number(i) if i.name.empty? && !i.type.void? } }
+    refuse("a personality function, which only unwinding needs") unless f.personality.nil?
+    crosses_c(f.param_attrs, f.ret_attrs) if f.cc == CallConv::C
+    types = f.fn_type.param_types
+    String.build do |io|
+      io << (f.declaration? ? "declare " : "define ")
+      io << linkage(f.linkage, false) unless f.declaration? && f.linkage == Linkage::External
+      io << visibility(f.visibility)
+      io << value_attrs(f.ret_attrs) << type(f.fn_type.return_type) << " @" << quote(f.name) << "("
+      parts = [] of String
+      types.each_with_index do |t, k|
+        attrs = k < f.param_attrs.size ? value_attrs(f.param_attrs[k]) : ""
+        parts << (f.declaration? ? type(t) + (attrs.empty? ? "" : " " + attrs.strip) : "#{type(t)} #{attrs}#{ref(f.params[k])}")
+      end
+      parts << "..." if f.fn_type.varargs?
+      io << parts.join(", ") << ")" << function_attrs(f)
+      if section = f.section
+        io << " section " << quote(section)
+      end
+      io << " align " << f.alignment.to_s if f.alignment != 0
+      if f.declaration?
+        io << "\n"
+      else
+        io << " {\n"
+        f.blocks.each do |b|
+          io << quote(b.name) << ":\n"
+          b.insts.each do |i|
+            io << "  "
+            io << ref(i) << " = " unless i.type.void?
+            io << instruction(i) << "\n"
+          end
+        end
+        io << "}\n"
+      end
+    end
+  end
+
+  def number(v : Value) : Nil
+    @numbers[v] = @numbers.size
+  end
+
+  # C passes a struct by the rules of the chip, and the compiler wrote this one
+  # by wasm32's: the two sides would read different places. Of an argument the IR
+  # said nothing, so compiler.patch makes it say `byval`.
+  def crosses_c(params : Array(Array(Attribute)), ret : Array(Attribute)) : Nil
+    (params + [ret]).each do |list|
+      list.each do |a|
+        if a.name == "byval" || a.name == "sret"
+          refuse("a struct passed to or from C by value: pass a pointer to it")
+        end
+      end
+    end
+  end
+
+  # nounwind on everything: a panic here stops the program and never unwinds, and
+  # without it ARM's unwind tables come along.
+  def function_attrs(f : Function) : String
+    words = [] of String
+    words << "nounwind" unless f.declaration?
+    # Or LLVM turns the loop in memcpy into a call of memcpy.
+    words << "\"no-builtins\"" if ["memcpy", "memmove", "memset", "memcmp"].includes?(f.name)
+    f.attrs.each do |a|
+      if word = function_attr(a)
+        words << word unless words.includes?(word)
+      end
+    end
+    words.empty? ? "" : " " + words.join(" ")
+  end
+
+  def function_attr(a : Attribute) : String?
+    case a.name
+    when "noreturn", "noinline", "alwaysinline", "nounwind", "naked", "cold", "returns_twice"
+      a.name
+    when "memory"
+      "memory(#{a.string_value})"
+    when "uwtable", "frame-pointer", "iyi-escape", "wasm-export-name"
+      # Tables to unwind by, a debugger's frame pointer, a note iyi's own passes
+      # leave each other, and the name wasm shows: nothing of what the code does.
+      nil
+    else
+      refuse("the function attribute #{a.name}")
+    end
+  end
+
+  def value_attrs(list : Array(Attribute)) : String
+    return "" if list.empty?
+    words = list.map do |a|
+      case a.name
+      when "noalias", "nonnull", "noundef", "zeroext", "signext", "nocapture", "readonly", "writeonly"
+        a.name
+      when "align"
+        "align #{a.int_value}"
+      when "byval", "sret"
+        by = a.type_value
+        by ? "#{a.name}(#{type(by)})" : refuse("#{a.name} with no type")
+      else
+        refuse("the attribute #{a.name} of a value")
+      end
+    end
+    words.join(" ") + " "
+  end
+
+  # ---- values ----
+
+  def ref(v : Value) : String
+    return "@" + quote(v.name) if v.is_a?(Global) || v.is_a?(Function)
+    return "%" + quote(v.name) unless v.name.empty?
+    n = @numbers[v]?
+    return refuse("a value that is used and never made") unless n
+    "%\".#{n}\""
+  end
+
+  def typed(v : Value) : String
+    type(v.type) + " " + bare(v)
+  end
+
+  def bare(v : Value) : String
+    if v.is_a?(Inst)
+      constant = constant(v.as(Inst))
+      return constant if constant
+    end
+    ref(v)
+  end
+
+  # A constant's text, or nil for the result of an instruction.
+  def constant(i : Inst) : String?
+    case i.op
+    when Op::ConstInt
+      return refuse("a #{i.type.bits}-bit number: the widest here is 64 bits") if i.type.bits > 64
+      return (i.aux_int & 1_i64) == 0 ? "false" : "true" if i.type.bits == 1
+      signed(i.aux_int, i.type.bits).to_s
+    when Op::ConstFloat
+      # LLVM writes a float as the double of the same value.
+      bits = i.type.bits == 32 ? widened(i.aux_int) : i.aux_int
+      "0x" + hex(bits, 16)
+    when Op::ConstNull   then "null"
+    when Op::ConstUndef  then "undef"
+    when Op::ConstPoison then "poison"
+    when Op::ConstZero   then "zeroinitializer"
+    when Op::ConstAggregate
+      inner = i.args.map { |e| typed(e) }.join(", ")
+      return "[ #{inner} ]" unless i.type.struct?
+      i.type.packed_struct? ? "<{ #{inner} }>" : "{ #{inner} }"
+    when Op::ConstBytes
+      String.build do |io|
+        io << "c\""
+        i.args.each { |a| io << "\\" << hex(a.as(Inst).aux_int, 2) }
+        io << "\""
+      end
+    when Op::ConstExpr                    then expression(i)
+    when Op::GlobalAddr, Op::FunctionAddr then "@" + quote(i.args[0].name)
+    else
+      nil
+    end
+  end
+
+  def signed(value : Int64, bits : Int32) : Int64
+    return value if bits >= 64
+    low = value & ((1_i64 << bits) &- 1_i64)
+    low >= (1_i64 << (bits - 1)) ? low &- (1_i64 << bits) : low
+  end
+
+  # The bits of a double with the value of the float these bits are.
+  def widened(bits : Int64) : Int64
+    sign = (bits >> 31) & 1_i64
+    exponent = (bits >> 23) & 255_i64
+    fraction = bits & 8388607_i64
+    if exponent == 255_i64
+      exponent = 2047_i64
+    elsif exponent != 0_i64
+      exponent = exponent + 896_i64
+    elsif fraction != 0_i64
+      # Too small for a float's usual form, and not for a double's.
+      exponent = 897_i64
+      while (fraction & 8388608_i64) == 0_i64
+        fraction = fraction << 1
+        exponent = exponent - 1_i64
+      end
+      fraction = fraction & 8388607_i64
+    end
+    (sign << 63) | (exponent << 52) | (fraction << 29)
+  end
+
+  def expression(i : Inst) : String
+    of = i.aux_int
+    if of == Op::Gep.value.to_i64
+      gep = i.aux.as(GepAux)
+      return "getelementptr#{gep.inbounds ? " inbounds" : ""} (#{type(gep.source_type)}, #{i.args.map { |a| typed(a) }.join(", ")})"
+    end
+    return "add (#{typed(i.args[0])}, #{typed(i.args[1])})" if of == Op::Add.value.to_i64
+    return "sub (#{typed(i.args[0])}, #{typed(i.args[1])})" if of == Op::Sub.value.to_i64
+    [Op::PtrToInt, Op::IntToPtr, Op::BitCast, Op::Trunc].each do |op|
+      return "#{conversion(op)} (#{typed(i.args[0])} to #{type(i.type)})" if of == op.value.to_i64
+    end
+    refuse("a constant computed by operation #{of}")
+  end
+
+  # ---- instructions ----
+
+  def instruction(i : Inst) : String
+    a = i.args
+    if word = arithmetic(i.op)
+      flags = ""
+      flags += " nuw" if (i.aux_int & 1_i64) != 0_i64
+      flags += " nsw" if (i.aux_int & 2_i64) != 0_i64
+      flags += " exact" if (i.aux_int & 4_i64) != 0_i64
+      return "#{word}#{flags} #{typed(a[0])}, #{bare(a[1])}"
+    end
+    if word = conversion(i.op)
+      # A trunc that says no bit is lost is newer than some LLVMs here. Without
+      # the note the code is the same, and at worst a little longer.
+      return "#{word} #{typed(a[0])} to #{type(i.type)}"
+    end
+    case i.op
+    when Op::Alloca
+      align = i.aux_int != 0_i64 ? ", align #{i.aux_int}" : ""
+      "alloca #{type(i.aux.as(GepAux).source_type)}#{align}"
+    when Op::Load
+      m = i.aux.as(MemAux)
+      "load #{access(m)}#{type(i.type)}, #{typed(a[0])}#{ordered(m)}, align #{m.align}"
+    when Op::Store
+      m = i.aux.as(MemAux)
+      "store #{access(m)}#{typed(a[0])}, #{typed(a[1])}#{ordered(m)}, align #{m.align}"
+    when Op::Gep
+      gep = i.aux.as(GepAux)
+      "getelementptr#{gep.inbounds ? " inbounds" : ""} #{type(gep.source_type)}, #{a.map { |v| typed(v) }.join(", ")}"
+    when Op::Fence
+      m = i.aux.as(MemAux)
+      "fence#{scope(m)} #{ordering(m.ordering)}"
+    when Op::CmpXchg
+      m = i.aux.as(MemAux)
+      "cmpxchg #{m.weak ? "weak " : ""}#{m.volatile ? "volatile " : ""}#{typed(a[0])}, #{typed(a[1])}, #{typed(a[2])}#{scope(m)} #{ordering(m.ordering)} #{ordering(m.failure_ordering)}, align #{m.align}"
+    when Op::AtomicRmw
+      m = i.aux.as(MemAux)
+      "atomicrmw #{m.volatile ? "volatile " : ""}#{m.rmw_op} #{typed(a[0])}, #{typed(a[1])}#{scope(m)} #{ordering(m.ordering)}, align #{m.align}"
+    when Op::FNeg         then "fneg #{typed(a[0])}"
+    when Op::ICmp         then "icmp #{["eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle"][i.aux_int.to_i32]} #{typed(a[0])}, #{bare(a[1])}"
+    when Op::FCmp         then "fcmp #{["false", "oeq", "ogt", "oge", "olt", "ole", "one", "ord", "ueq", "ugt", "uge", "ult", "ule", "une", "uno", "true"][i.aux_int.to_i32]} #{typed(a[0])}, #{bare(a[1])}"
+    when Op::ExtractValue then "extractvalue #{typed(a[0])}, #{i.aux_int}"
+    when Op::InsertValue  then "insertvalue #{typed(a[0])}, #{typed(a[1])}, #{i.aux_int}"
+    when Op::Select       then "select #{typed(a[0])}, #{typed(a[1])}, #{typed(a[2])}"
+    when Op::Freeze       then "freeze #{typed(a[0])}"
+    when Op::Phi
+      pairs = [] of String
+      a.each_with_index { |v, k| pairs << "[ #{bare(v)}, %#{quote(i.targets[k].name)} ]" }
+      "phi #{type(i.type)} #{pairs.join(", ")}"
+    when Op::Call      then call(i)
+    when Op::Intrinsic then intrinsic(i)
+    when Op::Ret       then a.empty? ? "ret void" : "ret #{typed(a[0])}"
+    when Op::Br        then "br #{label(i, 0)}"
+    when Op::CondBr    then "br #{typed(a[0])}, #{label(i, 0)}, #{label(i, 1)}"
+    when Op::Switch
+      cases = [] of String
+      i.cases.each_with_index { |c, k| cases << "#{type(a[0].type)} #{signed(c, a[0].type.bits)}, #{label(i, k + 1)}" }
+      "switch #{typed(a[0])}, #{label(i, 0)} [ #{cases.join(" ")} ]"
+    when Op::Unreachable then "unreachable"
+    else
+      refuse("the instruction #{i.op}")
+    end
+  end
+
+  def label(i : Inst, k : Int32) : String
+    "label %" + quote(i.targets[k].name)
+  end
+
+  # atomic, volatile: every access marked so is one the chip must see.
+  def access(m : MemAux) : String
+    (m.ordering == Ordering::NotAtomic ? "" : "atomic ") + (m.volatile ? "volatile " : "")
+  end
+
+  def ordered(m : MemAux) : String
+    m.ordering == Ordering::NotAtomic ? "" : "#{scope(m)} #{ordering(m.ordering)}"
+  end
+
+  def scope(m : MemAux) : String
+    m.single_thread ? " syncscope(\"singlethread\")" : ""
+  end
+
+  def ordering(o : Ordering) : String
+    case o
+    when Ordering::Unordered then "unordered"
+    when Ordering::Monotonic then "monotonic"
+    when Ordering::Acquire   then "acquire"
+    when Ordering::Release   then "release"
+    when Ordering::AcqRel    then "acq_rel"
+    when Ordering::SeqCst    then "seq_cst"
+    else                          refuse("an atomic operation with no order")
+    end
+  end
+
+  def call(i : Inst) : String
+    aux = i.aux.as(CallAux)
+    callee = i.args[0]
+    crosses_c(aux.param_attrs, aux.ret_attrs) if aux.cc == CallConv::C
+    if callee.is_a?(Function) && HEAP.includes?(callee.as(Function).name)
+      refuse("a new object, and there is no memory to make one in: use a struct, or a variable of a type (@@name)")
+    end
+    name = ""
+    if callee.is_a?(Inst)
+      code = callee.as(Inst).aux
+      name = assembly(code.as(AsmAux)) if code.is_a?(AsmAux)
+    end
+    name = bare(callee) if name.empty?
+    parts = [] of String
+    k = 1
+    while k < i.args.size
+      attrs = k - 1 < aux.param_attrs.size ? value_attrs(aux.param_attrs[k - 1]) : ""
+      parts << "#{type(i.args[k].type)} #{attrs}#{bare(i.args[k])}"
+      k = k + 1
+    end
+    ends = [] of String
+    aux.fn_attrs.each do |attr|
+      if word = function_attr(attr)
+        ends << word
+      end
+    end
+    "#{aux.tail ? "tail " : ""}call #{value_attrs(aux.ret_attrs)}#{type(aux.fn_type)} #{name}(#{parts.join(", ")})#{ends.empty? ? "" : " " + ends.join(" ")}"
+  end
+
+  def assembly(code : AsmAux) : String
+    refuse("Intel's way of writing assembly") if code.dialect == AsmDialect::Intel
+    refuse("assembly that may unwind") if code.unwind
+    "asm #{code.side_effects ? "sideeffect " : ""}#{code.align_stack ? "alignstack " : ""}#{quote(code.template)}, #{quote(code.constraints)}"
+  end
+
+  def intrinsic(i : Inst) : String
+    aux = i.aux.as(IntrinsicAux)
+    name = intrinsic_name(aux.id, aux.overload)
+    case aux.id
+    when IntrinsicId::Memcpy, IntrinsicId::Memmove, IntrinsicId::Memset,
+         IntrinsicId::SAddOverflow, IntrinsicId::UAddOverflow, IntrinsicId::SSubOverflow, IntrinsicId::USubOverflow, IntrinsicId::SMulOverflow, IntrinsicId::UMulOverflow,
+         IntrinsicId::Sqrt, IntrinsicId::Fabs, IntrinsicId::Floor, IntrinsicId::Ceil, IntrinsicId::Trunc, IntrinsicId::Round, IntrinsicId::Roundeven, IntrinsicId::Rint,
+         IntrinsicId::Fma, IntrinsicId::Minnum, IntrinsicId::Maxnum, IntrinsicId::Copysign,
+         IntrinsicId::Ctpop, IntrinsicId::Ctlz, IntrinsicId::Cttz, IntrinsicId::Bswap, IntrinsicId::Fshl, IntrinsicId::Fshr,
+         IntrinsicId::FPToSISat, IntrinsicId::FPToUISat,
+         IntrinsicId::Trap, IntrinsicId::ExpectI1, IntrinsicId::Assume, IntrinsicId::Donothing
+      result = type(i.type)
+      @intrinsics[name] = "declare #{result} @#{name}(#{i.args.map { |v| type(v.type) }.join(", ")})"
+      parts = [] of String
+      i.args.each_with_index do |v, k|
+        attrs = k < aux.param_attrs.size ? value_attrs(aux.param_attrs[k]) : ""
+        parts << "#{type(v.type)} #{attrs}#{bare(v)}"
+      end
+      "call #{result} @#{name}(#{parts.join(", ")})"
+    else
+      refuse("the operation #{name}")
+    end
+  end
+
+  def arithmetic(op : Op) : String?
+    case op
+    when Op::Add  then "add"
+    when Op::Sub  then "sub"
+    when Op::Mul  then "mul"
+    when Op::SDiv then "sdiv"
+    when Op::UDiv then "udiv"
+    when Op::SRem then "srem"
+    when Op::URem then "urem"
+    when Op::Shl  then "shl"
+    when Op::LShr then "lshr"
+    when Op::AShr then "ashr"
+    when Op::And  then "and"
+    when Op::Or   then "or"
+    when Op::Xor  then "xor"
+    when Op::FAdd then "fadd"
+    when Op::FSub then "fsub"
+    when Op::FMul then "fmul"
+    when Op::FDiv then "fdiv"
+    when Op::FRem then "frem"
+    else               nil
+    end
+  end
+
+  def conversion(op : Op) : String?
+    case op
+    when Op::Trunc    then "trunc"
+    when Op::ZExt     then "zext"
+    when Op::SExt     then "sext"
+    when Op::FPTrunc  then "fptrunc"
+    when Op::FPExt    then "fpext"
+    when Op::FPToSI   then "fptosi"
+    when Op::FPToUI   then "fptoui"
+    when Op::SIToFP   then "sitofp"
+    when Op::UIToFP   then "uitofp"
+    when Op::PtrToInt then "ptrtoint"
+    when Op::IntToPtr then "inttoptr"
+    when Op::BitCast  then "bitcast"
+    else                   nil
+    end
+  end
+end

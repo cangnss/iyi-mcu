@@ -1,0 +1,26 @@
+# Cortex-M. The chip takes the stack and the address of `reset` from the vector
+# table, which the linker script writes, and saves registers itself before it
+# calls an interrupt's function: both are plain functions here.
+fun reset : NoReturn
+  start_program
+end
+
+# Every fault and every interrupt nobody wrote a function for.
+fun unhandled : NoReturn
+  panic("an interrupt or fault with no function for it")
+end
+
+# Sleeps until the next interrupt.
+def wait_for_interrupt : Nil
+  asm("wfi" ::: "memory" : "volatile")
+end
+
+# SysTick, the timer every Cortex-M3, M4 and M33 has. It calls `fun tick`.
+struct SysTick
+  # Starts it: one call every *cycles* turns of the processor's clock.
+  def self.start(cycles : UInt32) : Nil
+    Register.new(0xE000E014_u64).value = cycles &- 1_u32
+    Register.new(0xE000E018_u64).value = 0_u32
+    Register.new(0xE000E010_u64).value = 7_u32
+  end
+end

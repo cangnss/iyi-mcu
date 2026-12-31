@@ -1,0 +1,25 @@
+# The numbers' edges, and the arithmetic of each width.
+puts 0
+puts -2147483647 - 1
+puts 2147483647
+puts 4294967295_u32
+puts -7 // 2
+puts -7 % 2
+puts 200_u8.to_i32 &+ 100
+puts (200_u8 &+ 100_u8).to_i32
+puts 0x12345678_u32.popcount
+big = 5000000000_i64
+puts (big - 4999999958_i64).to_i32
+puts (big >> 20).to_i32
+
+# => 0
+# => -2147483648
+# => 2147483647
+# => 4294967295
+# => -3
+# => -1
+# => 300
+# => 44
+# => 13
+# => 42
+# => 4768
