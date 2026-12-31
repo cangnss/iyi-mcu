@@ -1,0 +1,193 @@
+# 20000 pairs of numbers, chosen to be awkward, through every float operation and
+# every 64-bit division. The sums below come from test/oracle/arithmetic.c, which
+# does the same with the instructions of the computer it runs on.
+struct Awkward
+  @@state : UInt64 = 0x9e3779b97f4a7c15_u64
+  @@a : UInt64 = 0_u64
+  @@b : UInt64 = 0_u64
+
+  def self.a : UInt64
+    @@a
+  end
+
+  def self.b : UInt64
+    @@b
+  end
+
+  def self.next_bits : UInt64
+    x = @@state
+    x = x ^ x.unsafe_shl(13)
+    x = x ^ x.unsafe_shr(7)
+    x = x ^ x.unsafe_shl(17)
+    @@state = x
+    x
+  end
+
+  def self.with_exponent(bits : UInt64, exponent : UInt64) : UInt64
+    (bits & 0x800fffffffffffff_u64) | (exponent & 0x7ff_u64).unsafe_shl(52)
+  end
+
+  def self.choose(kind : Int32) : Nil
+    a = next_bits
+    b = next_bits
+    c = next_bits
+    exponent = a.unsafe_shr(52) & 0x7ff_u64
+    case kind
+    when 1 # close to each other in size
+      b = with_exponent(b, exponent &+ (c & 127_u64) &- 63_u64)
+    when 2 # too small to have a leading one, or nearly
+      a = with_exponent(a, c & 1_u64)
+      b = with_exponent(b, c.unsafe_shr(1) & 3_u64)
+    when 3 # small whole numbers
+      a = (a & 0xffff_u64).to_i64.to_f64.unsafe_as_bits
+      b = (b & 0xff_u64).to_i64.to_f64.unsafe_as_bits
+    when 4 # nearly the same, so that almost everything cancels
+      b = (a ^ 0x8000000000000000_u64) &+ (c & 7_u64)
+    when 5 # at the edge of the largest
+      a = with_exponent(a, 0x7fc_u64 &+ (c & 3_u64))
+      b = with_exponent(b, 0x3fd_u64 &+ (c.unsafe_shr(2) & 3_u64))
+    when 6 # few bits, so that many results lie halfway
+      a = a & 0xffffffff00000000_u64
+      b = with_exponent(b & 0xfff0000000000007_u64, exponent &+ (c & 63_u64) &- 31_u64)
+    when 7 # the size of whole numbers
+      a = with_exponent(a, 0x3f0_u64 &+ (c & 0x3f_u64) &+ (c.unsafe_shr(6) & 0x1f_u64))
+      b = with_exponent(b, 0x3f0_u64 &+ (c.unsafe_shr(12) & 0x3f_u64))
+    end
+    @@a = a
+    @@b = b
+  end
+end
+
+struct Float64
+  def unsafe_as_bits : UInt64
+    copy = self
+    pointerof(copy).as(Pointer(UInt64)).value
+  end
+end
+
+struct UInt64
+  def as_float : Float64
+    copy = self
+    pointerof(copy).as(Pointer(Float64)).value
+  end
+end
+
+struct Float32
+  def unsafe_as_bits : UInt32
+    copy = self
+    pointerof(copy).as(Pointer(UInt32)).value
+  end
+end
+
+struct UInt32
+  def as_float : Float32
+    copy = self
+    pointerof(copy).as(Pointer(Float32)).value
+  end
+end
+
+struct Sum
+  @value : UInt64
+
+  def initialize
+    @value = 0xcbf29ce484222325_u64
+  end
+
+  def value : UInt64
+    @value
+  end
+
+  def with(bits : UInt64) : Sum
+    copy = self
+    copy.take(bits)
+    copy
+  end
+
+  def take(bits : UInt64) : Nil
+    mixed = (@value ^ bits) &* 0x100000001b3_u64
+    @value = mixed ^ mixed.unsafe_shr(29)
+  end
+
+  # Which "not a number" comes out differs from chip to chip.
+  def take(x : Float64) : Nil
+    take(x != x ? 0x7ff8000000000000_u64 : x.unsafe_as_bits)
+  end
+
+  def take(x : Float32) : Nil
+    take(x != x ? 0x7fc00000_u64 : x.unsafe_as_bits.to_u64)
+  end
+
+  def take(yes : Bool) : Nil
+    take(yes ? 1_u64 : 2_u64)
+  end
+end
+
+doubles = Sum.new
+singles = Sum.new
+order = Sum.new
+whole = Sum.new
+division = Sum.new
+
+20000.times do |i|
+  Awkward.choose(i & 7)
+  a = Awkward.a.as_float
+  b = Awkward.b.as_float
+  doubles.take(a + b)
+  doubles.take(a - b)
+  doubles.take(a * b)
+  doubles.take(a / b)
+
+  order.take(a < b)
+  order.take(a <= b)
+  order.take(a == b)
+  order.take(a != b)
+  order.take(a > b)
+  order.take(a >= b)
+
+  # A Float32 from the high half of each: as awkward, in its own way.
+  x = Awkward.a.unsafe_shr(32).unsafe_to_u32.as_float
+  y = Awkward.b.unsafe_shr(29).unsafe_to_u32.as_float
+  singles.take(x + y)
+  singles.take(x - y)
+  singles.take(x * y)
+  singles.take(x / y)
+  singles.take(x.to_f64)
+  singles.take(a.to_f32)
+  order.take(x < y)
+  order.take(x >= y)
+  order.take(x == y)
+
+  n = Awkward.a.unsafe_shr((i.unsafe_shr(3) & 63))
+  signed = n.unsafe_to_i64
+  whole.take(n.to_f64)
+  whole.take(signed.to_f64)
+  whole.take(n.unsafe_to_u32.to_f64)
+  whole.take(n.unsafe_to_i32.to_f64)
+  if a.abs < 9.0e+18
+    whole.take(a.unsafe_to_i64.unsafe_to_u64)
+    whole.take(a.abs.unsafe_to_u64)
+  end
+  whole.take(a.unsafe_to_i32.unsafe_to_u64) if a.abs < 2.0e+9
+
+  m = Awkward.b.unsafe_shr((i.unsafe_shr(4) & 63))
+  if m != 0_u64
+    division.take(n // m)
+    division.take(n % m)
+    if m.unsafe_to_i64 != -1_i64
+      division.take((signed // m.unsafe_to_i64).unsafe_to_u64)
+      division.take((signed % m.unsafe_to_i64).unsafe_to_u64)
+    end
+  end
+end
+
+puts doubles.value
+puts singles.value
+puts order.value
+puts whole.value
+puts division.value
+
+# => 318559858544976256
+# => 13943625542355092960
+# => 6044060426922469942
+# => 8782296630580017531
+# => 7531376564036944258

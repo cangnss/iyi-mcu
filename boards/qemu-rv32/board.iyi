@@ -2,6 +2,7 @@
 # here to run programs on the second kind of processor.
 require "../../core/core"
 require "../../arch/riscv/riscv"
+require "../../arch/riscv/helpers"
 
 struct Board
   def self.write(byte : UInt8) : Nil

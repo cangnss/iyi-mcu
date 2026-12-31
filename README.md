@@ -35,6 +35,7 @@ On a Mac:
 brew install llvm lld qemu
 ./mcu setup
 ./mcu run examples/thermostat.iyi
+./mcu run examples/temperature.iyi qemu-rv32
 ```
 
 On Debian or Ubuntu the first line is `sudo apt install clang lld llvm qemu-system-arm qemu-system-misc git curl`.
@@ -67,18 +68,26 @@ The bridge has one rule: what it does not know, it refuses by name. A program th
 | Folder | What is in it |
 |---|---|
 | `bridge/` | iyi's compiler as a library, and the part that writes LLVM's text |
-| `core/` | what every program has: `puts`, `times`, registers, panics, start-up |
+| `core/` | what every program has: `puts`, `times`, floats, registers, panics, start-up |
 | `arch/` | what belongs to a processor: ARM, RISC-V |
 | `boards/` | what belongs to a board: its memory, its serial port |
 | `docs/embedded/` | the study this work started from |
 
 iyi's compiler is taken at one commit, because its IR may change with any other. `bridge/compiler.patch` changes one line of that copy, so that a struct handed to C is seen and refused.
 
+## Floats
+
+Most small chips have no instructions for `Float64`. iyi-mcu works them out with whole numbers instead, in iyi (`core/soft_float.iyi`), and gives the same bits a computer does: `test/programs/arithmetic.iyi` checks it against `test/oracle/arithmetic.c`.
+
+It costs room and time: a program that uses floats is about 5 KB larger, and each operation takes many instructions where `Int32` takes one. Where every byte or microsecond counts, count in tenths: 235 for 23.5 degrees.
+
+`puts` writes six places after the point at most.
+
 ## What it cannot do yet
 
 - Run on a real board.
 - Make objects: `.new` of a class, `Array`, `Hash`, and strings with `#{}` need memory to be made in. They are refused.
-- Compute with `Float32` or `Float64`, or divide `Int64` numbers. These are refused when the program is linked.
+- Roots, sines and the rest of `std/math`. The four operations, comparing and rounding work.
 - Pass a struct to C by value. Pass a pointer to it.
 - Show source lines in a debugger.
 

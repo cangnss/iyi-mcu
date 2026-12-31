@@ -1,0 +1,131 @@
+# What a program does with floats beside the four operations. Float64 has its
+# operators from iyi's primitives; Float32 gets its own here.
+struct Float64
+  def - : Float64
+    0.0 - self == 0.0 ? self * -1.0 : 0.0 - self
+  end
+
+  def abs : Float64
+    self < 0.0 ? -self : self
+  end
+
+  def nan? : Bool
+    self != self
+  end
+
+  # The largest whole number that is not more than this one.
+  def floor : Float64
+    return self unless abs < 4503599627370496.0
+    whole = unsafe_to_i64.to_f64
+    whole > self ? whole - 1.0 : whole
+  end
+
+  # The nearest whole number; of two as near, the even one.
+  def round : Float64
+    return self unless abs < 4503599627370496.0
+    whole = floor
+    rest = self - whole
+    return whole if rest < 0.5
+    return whole + 1.0 if rest > 0.5
+    whole.unsafe_to_i64 % 2_i64 == 0_i64 ? whole : whole + 1.0
+  end
+
+  @[Primitive(:unchecked_convert)]
+  def to_f32 : Float32
+  end
+end
+
+{% for whole in %w(Int32 Int64) %}
+  # An integer divided by a float is a float; `//` keeps to integers.
+  struct {{ whole.id }}
+    def /(other : Float64) : Float64
+      to_f64 / other
+    end
+  end
+{% end %}
+
+struct Float32
+  {% for op in %w(+ - * /) %}
+    @[Primitive(:binary)]
+    def {{ op.id }}(other : Float32) : Float32
+    end
+  {% end %}
+
+  {% for op in %w(!= < <= > >=) %}
+    @[Primitive(:binary)]
+    def {{ op.id }}(other : Float32) : Bool
+    end
+  {% end %}
+
+  @[Primitive(:unchecked_convert)]
+  def to_f64 : Float64
+  end
+
+  @[Primitive(:unchecked_convert)]
+  def to_f : Float64
+  end
+end
+
+# Six places after the point at most, and no zeros at the end that say nothing:
+# 23.5, 0.1, 0.333333. Very large and very small numbers get a power of ten.
+def print(number : Float64) : Nil
+  if number.nan?
+    print "NaN"
+    return
+  end
+  if number < 0.0
+    print "-"
+    number = -number
+  end
+  if number > 1.7976931348623157e+308
+    print "Infinity"
+    return
+  end
+  power = 0
+  if number >= 1.0e+15 || (number < 1.0e-4 && number > 0.0)
+    while number >= 10.0
+      number = number / 10.0
+      power = power + 1
+    end
+    while number < 1.0
+      number = number * 10.0
+      power = power - 1
+    end
+  end
+  whole = number.unsafe_to_u64
+  rest = ((number - whole.to_f64) * 1000000.0).round.unsafe_to_i32
+  if rest == 1000000
+    whole = whole + 1_u64
+    rest = 0
+  end
+  print whole
+  print "."
+  place = 100000
+  while true
+    print rest // place
+    rest = rest % place
+    break if rest == 0
+    place = place // 10
+  end
+  return if power == 0
+  print "e"
+  print power
+end
+
+def print(number : Float32) : Nil
+  print(number.to_f64)
+end
+
+def print(number : UInt64) : Nil
+  print(number // 10_u64) if number > 9_u64
+  Board.write((48_u64 &+ number % 10_u64).unsafe_to_u8)
+end
+
+def print(number : Int64) : Nil
+  if number < 0_i64
+    print "-"
+    print(0_u64 &- number.unsafe_to_u64)
+  else
+    print(number.unsafe_to_u64)
+  end
+end

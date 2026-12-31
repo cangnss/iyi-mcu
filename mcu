@@ -111,9 +111,6 @@ build() {
   "$cc" $clang -Oz -ffunction-sections -fdata-sections -c "$out/program.ll" -o "$out/program.o" || return 1
   "$ld" --gc-sections -T "$root/boards/$board/board.ld" "$out/program.o" -o "$out/program.elf" 2>"$out/linker.txt" && return 0
   cat "$out/linker.txt" >&2
-  if grep -Eq 'undefined symbol: __(aeabi_|[a-z]*[sdt][if][0-9]?)' "$out/linker.txt"; then
-    echo "mcu: this chip cannot divide 64-bit numbers or compute with floats by itself, and iyi-mcu does not do it in its place yet. Int32 works." >&2
-  fi
   return 1
 }
 

@@ -1,0 +1,116 @@
+# What LLVM calls on a Cortex-M for what the processor has no instruction for.
+# Arm fixes the names and how each takes its numbers: a float comes as its bits
+# in the registers a whole number of its size comes in.
+@[Unsafe("two of these answer in registers no iyi function can name")]
+{% for op in [{"add", "add"}, {"mul", "multiply"}, {"div", "divide"}] %}
+  fun __aeabi_d{{ op[0].id }}(a : UInt64, b : UInt64) : UInt64
+    SoftFloat.{{ op[1].id }}(a, b)
+  end
+
+  fun __aeabi_f{{ op[0].id }}(a : UInt32, b : UInt32) : UInt32
+    SoftFloat.narrow(SoftFloat.{{ op[1].id }}(SoftFloat.widen(a), SoftFloat.widen(b)))
+  end
+{% end %}
+
+fun __aeabi_dsub(a : UInt64, b : UInt64) : UInt64
+  SoftFloat.add(a, b ^ SoftFloat::SIGN)
+end
+
+fun __aeabi_fsub(a : UInt32, b : UInt32) : UInt32
+  SoftFloat.narrow(SoftFloat.add(SoftFloat.widen(a), SoftFloat.widen(b) ^ SoftFloat::SIGN))
+end
+
+{% for op in [{"eq", "== 0"}, {"lt", "== -1"}, {"le", "<= 0"}, {"un", "== 2"}] %}
+  fun __aeabi_dcmp{{ op[0].id }}(a : UInt64, b : UInt64) : Int32
+    SoftFloat.compare(a, b) {{ op[1].id }} ? 1 : 0
+  end
+
+  fun __aeabi_fcmp{{ op[0].id }}(a : UInt32, b : UInt32) : Int32
+    SoftFloat.compare(SoftFloat.widen(a), SoftFloat.widen(b)) {{ op[1].id }} ? 1 : 0
+  end
+{% end %}
+
+# "More" is "less" the other way round, so that what is not a number is neither.
+{% for op in [{"gt", "== -1"}, {"ge", "<= 0"}] %}
+  fun __aeabi_dcmp{{ op[0].id }}(a : UInt64, b : UInt64) : Int32
+    SoftFloat.compare(b, a) {{ op[1].id }} ? 1 : 0
+  end
+
+  fun __aeabi_fcmp{{ op[0].id }}(a : UInt32, b : UInt32) : Int32
+    SoftFloat.compare(SoftFloat.widen(b), SoftFloat.widen(a)) {{ op[1].id }} ? 1 : 0
+  end
+{% end %}
+
+{% for to in [{"iz", "to_i32", "Int32"}, {"uiz", "to_u32", "UInt32"}, {"lz", "to_i64", "Int64"}, {"ulz", "to_u64", "UInt64"}] %}
+  fun __aeabi_d2{{ to[0].id }}(a : UInt64) : {{ to[2].id }}
+    SoftFloat.{{ to[1].id }}(a)
+  end
+
+  fun __aeabi_f2{{ to[0].id }}(a : UInt32) : {{ to[2].id }}
+    SoftFloat.{{ to[1].id }}(SoftFloat.widen(a))
+  end
+{% end %}
+
+{% for from in [{"i", "Int32", "from_i64", "to_i64"}, {"ui", "UInt32", "from_u64", "to_u64"}, {"l", "Int64", "from_i64", "to_i64"}, {"ul", "UInt64", "from_u64", "to_u64"}] %}
+  fun __aeabi_{{ from[0].id }}2d(n : {{ from[1].id }}) : UInt64
+    SoftFloat.{{ from[2].id }}(n.{{ from[3].id }})
+  end
+
+  fun __aeabi_{{ from[0].id }}2f(n : {{ from[1].id }}) : UInt32
+    SoftFloat.{{ from[2].id }}_32(n.{{ from[3].id }})
+  end
+{% end %}
+
+fun __aeabi_d2f(a : UInt64) : UInt32
+  SoftFloat.narrow(a)
+end
+
+fun __aeabi_f2d(a : UInt32) : UInt64
+  SoftFloat.widen(a)
+end
+
+# These two answer with the quotient in r0 and r1 and what is left in r2 and r3.
+fun mcu_divide(a : UInt64, b : UInt64, rest : UInt64*) : UInt64
+  SoftDivision.divide(a, b, rest)
+end
+
+fun mcu_divide_signed(a : Int64, b : Int64, rest : Int64*) : Int64
+  SoftDivision.divide_signed(a, b, rest)
+end
+
+{% for of in [{"uldivmod", "mcu_divide"}, {"ldivmod", "mcu_divide_signed"}] %}
+  @[Naked]
+  fun __aeabi_{{ of[0].id }} : NoReturn
+    asm({{ "push {r6, lr}
+         sub sp, #16
+         add r6, sp, #8
+         str r6, [sp]
+         bl " + of[1] + "
+         ldr r2, [sp, #8]
+         ldr r3, [sp, #12]
+         add sp, #16
+         pop {r6, pc}" }} :::: "volatile")
+    while true
+    end
+  end
+{% end %}
+
+# Arm's names for memcpy and the others; the numbers say what the caller knows
+# of the addresses. Its memset takes the count before the byte.
+{% for known in ["", "4", "8"] %}
+  fun __aeabi_memcpy{{ known.id }}(to : UInt8*, from : UInt8*, count : UInt32) : Nil
+    memcpy(to, from, count)
+  end
+
+  fun __aeabi_memmove{{ known.id }}(to : UInt8*, from : UInt8*, count : UInt32) : Nil
+    memmove(to, from, count)
+  end
+
+  fun __aeabi_memset{{ known.id }}(to : UInt8*, count : UInt32, byte : Int32) : Nil
+    memset(to, byte, count)
+  end
+
+  fun __aeabi_memclr{{ known.id }}(to : UInt8*, count : UInt32) : Nil
+    memset(to, 0, count)
+  end
+{% end %}

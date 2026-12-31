@@ -1,0 +1,143 @@
+# What LLVM calls on a 32-bit RISC-V for what the processor has no instruction
+# for, by the names GCC gave them. A float comes as its bits in the registers a
+# whole number of its size comes in.
+{% for op in [{"add", "add"}, {"mul", "multiply"}, {"div", "divide"}] %}
+  fun __{{ op[0].id }}df3(a : UInt64, b : UInt64) : UInt64
+    SoftFloat.{{ op[1].id }}(a, b)
+  end
+
+  fun __{{ op[0].id }}sf3(a : UInt32, b : UInt32) : UInt32
+    SoftFloat.narrow(SoftFloat.{{ op[1].id }}(SoftFloat.widen(a), SoftFloat.widen(b)))
+  end
+{% end %}
+
+fun __subdf3(a : UInt64, b : UInt64) : UInt64
+  SoftFloat.add(a, b ^ SoftFloat::SIGN)
+end
+
+fun __subsf3(a : UInt32, b : UInt32) : UInt32
+  SoftFloat.narrow(SoftFloat.add(SoftFloat.widen(a), SoftFloat.widen(b) ^ SoftFloat::SIGN))
+end
+
+# Below 0 for less, 0 for equal, above 0 for more. The caller looks at one side
+# only, so where a side is not a number the answer is one that fails the test:
+# 2 for "less", -2 for "more".
+{% for op in [{"eq", "2"}, {"ne", "2"}, {"lt", "2"}, {"le", "2"}, {"gt", "-2"}, {"ge", "-2"}] %}
+  fun __{{ op[0].id }}df2(a : UInt64, b : UInt64) : Int32
+    answer = SoftFloat.compare(a, b)
+    answer == 2 ? {{ op[1].id }} : answer
+  end
+
+  fun __{{ op[0].id }}sf2(a : UInt32, b : UInt32) : Int32
+    answer = SoftFloat.compare(SoftFloat.widen(a), SoftFloat.widen(b))
+    answer == 2 ? {{ op[1].id }} : answer
+  end
+{% end %}
+
+fun __unorddf2(a : UInt64, b : UInt64) : Int32
+  SoftFloat.compare(a, b) == 2 ? 1 : 0
+end
+
+fun __unordsf2(a : UInt32, b : UInt32) : Int32
+  SoftFloat.compare(SoftFloat.widen(a), SoftFloat.widen(b)) == 2 ? 1 : 0
+end
+
+{% for to in [{"si", "Int32", "UInt32", "32"}, {"di", "Int64", "UInt64", "64"}] %}
+  fun __fixdf{{ to[0].id }}(a : UInt64) : {{ to[1].id }}
+    SoftFloat.to_i{{ to[3].id }}(a)
+  end
+
+  fun __fixsf{{ to[0].id }}(a : UInt32) : {{ to[1].id }}
+    SoftFloat.to_i{{ to[3].id }}(SoftFloat.widen(a))
+  end
+
+  fun __fixunsdf{{ to[0].id }}(a : UInt64) : {{ to[2].id }}
+    SoftFloat.to_u{{ to[3].id }}(a)
+  end
+
+  fun __fixunssf{{ to[0].id }}(a : UInt32) : {{ to[2].id }}
+    SoftFloat.to_u{{ to[3].id }}(SoftFloat.widen(a))
+  end
+
+  fun __float{{ to[0].id }}df(n : {{ to[1].id }}) : UInt64
+    SoftFloat.from_i64(n.to_i64)
+  end
+
+  fun __float{{ to[0].id }}sf(n : {{ to[1].id }}) : UInt32
+    SoftFloat.from_i64_32(n.to_i64)
+  end
+
+  fun __floatun{{ to[0].id }}df(n : {{ to[2].id }}) : UInt64
+    SoftFloat.from_u64(n.to_u64)
+  end
+
+  fun __floatun{{ to[0].id }}sf(n : {{ to[2].id }}) : UInt32
+    SoftFloat.from_u64_32(n.to_u64)
+  end
+{% end %}
+
+fun __truncdfsf2(a : UInt64) : UInt32
+  SoftFloat.narrow(a)
+end
+
+fun __extendsfdf2(a : UInt32) : UInt64
+  SoftFloat.widen(a)
+end
+
+fun __udivdi3(a : UInt64, b : UInt64) : UInt64
+  rest = 0_u64
+  SoftDivision.divide(a, b, pointerof(rest))
+end
+
+fun __umoddi3(a : UInt64, b : UInt64) : UInt64
+  rest = 0_u64
+  SoftDivision.divide(a, b, pointerof(rest))
+  rest
+end
+
+fun __divdi3(a : Int64, b : Int64) : Int64
+  rest = 0_i64
+  SoftDivision.divide_signed(a, b, pointerof(rest))
+end
+
+fun __moddi3(a : Int64, b : Int64) : Int64
+  rest = 0_i64
+  SoftDivision.divide_signed(a, b, pointerof(rest))
+  rest
+end
+
+# Shifts of 64-bit numbers, which a small build calls. They move the two halves
+# themselves: a 64-bit shift in here would call its own function.
+struct Halves
+  def self.join(high : UInt32, low : UInt32) : UInt64
+    high.to_u64.unsafe_shl(32) | low.to_u64
+  end
+end
+
+fun __ashldi3(a : UInt64, count : Int32) : UInt64
+  low = a.unsafe_to_u32
+  high = a.unsafe_shr(32).unsafe_to_u32
+  return a if count == 0
+  return Halves.join(low.unsafe_shl(count &- 32), 0_u32) if count >= 32
+  Halves.join(high.unsafe_shl(count) | low.unsafe_shr(32 &- count), low.unsafe_shl(count))
+end
+
+fun __lshrdi3(a : UInt64, count : Int32) : UInt64
+  low = a.unsafe_to_u32
+  high = a.unsafe_shr(32).unsafe_to_u32
+  return a if count == 0
+  return Halves.join(0_u32, high.unsafe_shr(count &- 32)) if count >= 32
+  Halves.join(high.unsafe_shr(count), low.unsafe_shr(count) | high.unsafe_shl(32 &- count))
+end
+
+fun __ashrdi3(a : Int64, count : Int32) : Int64
+  bits = a.unsafe_to_u64
+  low = bits.unsafe_to_u32
+  high = bits.unsafe_shr(32).unsafe_to_u32
+  signed = high.unsafe_to_i32
+  return a if count == 0
+  if count >= 32
+    return Halves.join(signed.unsafe_shr(31).unsafe_to_u32, signed.unsafe_shr(count &- 32).unsafe_to_u32).unsafe_to_i64
+  end
+  Halves.join(signed.unsafe_shr(count).unsafe_to_u32, low.unsafe_shr(count) | high.unsafe_shl(32 &- count)).unsafe_to_i64
+end

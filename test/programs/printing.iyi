@@ -1,0 +1,45 @@
+# How floats are written.
+struct Kept
+  @@n : Float64 = 0.0
+
+  def self.show(n : Float64) : Nil
+    @@n = n
+    puts @@n
+  end
+end
+
+Kept.show 23.5
+Kept.show 0.1
+Kept.show 100.0
+Kept.show -0.25
+Kept.show 1.0 / 3.0
+Kept.show 0.9999999
+Kept.show 0.000123
+Kept.show 5.0e-7
+Kept.show 6.02e+23
+Kept.show 1.0 / 0.0
+Kept.show 0.0 / 0.0
+puts 2.5.round
+puts 3.5.round
+puts -2.5.floor
+puts 0.1_f32 + 0.2_f32
+puts 10 / 4.0
+puts -9000000000_i64
+
+# => 23.5
+# => 0.1
+# => 100.0
+# => -0.25
+# => 0.333333
+# => 1.0
+# => 0.000123
+# => 5.0e-7
+# => 6.02e23
+# => Infinity
+# => NaN
+# => 2.0
+# => 4.0
+# => -3.0
+# => 0.3
+# => 2.5
+# => -9000000000

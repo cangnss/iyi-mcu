@@ -1,0 +1,324 @@
+# Float64 and Float32 for a chip that has no instructions for them, worked out
+# with whole numbers. Every result is the one IEEE 754 asks for: the nearest
+# there is, and of two as near the even one. LLVM calls these where a program
+# computes with floats (arch/*/helpers.iyi gives them the names it knows).
+#
+# A float is a sign, an exponent and a fraction. Here the fraction is carried
+# with its leading one at bit 62, and ten spare bits below, so that rounding
+# happens once, at the end. "Jam" keeps in the lowest bit whether anything that
+# is not zero was shifted out: that is all rounding has to know.
+@[Unsafe("the bits of a float, through a pointer to it")]
+struct SoftFloat
+  SIGN     = 0x8000000000000000_u64
+  FRACTION = 0x000fffffffffffff_u64
+  HIDDEN   = 0x0010000000000000_u64
+  INFINITE = 0x7ff0000000000000_u64
+  NOTHING  = 0x7ff8000000000000_u64 # not a number
+
+  # ---- the parts ----
+
+  def self.exponent(a : UInt64) : Int32
+    (a.unsafe_shr(52) & 0x7ff_u64).unsafe_to_i32
+  end
+
+  def self.nan?(a : UInt64) : Bool
+    (a & ~SIGN) > INFINITE
+  end
+
+  # The fraction with its leading one, or without where the number is too small
+  # to have one: such a number has the exponent of the smallest that does.
+  def self.significand(a : UInt64) : UInt64
+    exponent(a) == 0 ? a & FRACTION : (a & FRACTION) | HIDDEN
+  end
+
+  def self.scale(a : UInt64) : Int32
+    e = exponent(a)
+    e == 0 ? 1 : e
+  end
+
+  def self.leading_zeros(a : UInt64) : Int32
+    n = 0
+    high = a.unsafe_shr(32).unsafe_to_u32
+    if high == 0_u32
+      high = a.unsafe_to_u32
+      n = 32
+      return 64 if high == 0_u32
+    end
+    while (high & 0x80000000_u32) == 0_u32
+      high = high.unsafe_shl(1)
+      n = n &+ 1
+    end
+    n
+  end
+
+  def self.jam(a : UInt64, count : Int32) : UInt64
+    return a if count == 0
+    return (a == 0_u64 ? 0_u64 : 1_u64) if count > 63
+    lost = a.unsafe_shl(64 &- count)
+    a.unsafe_shr(count) | (lost == 0_u64 ? 0_u64 : 1_u64)
+  end
+
+  # ---- putting a number together ----
+
+  # *value* has its leading one at bit 62, or lower for what is too small.
+  def self.pack(sign : UInt64, exponent : Int32, value : UInt64) : UInt64
+    if exponent < 0
+      value = jam(value, 0 &- exponent)
+      exponent = 0
+    elsif exponent > 0x7fd || (exponent == 0x7fd && value &+ 0x200_u64 >= SIGN)
+      return sign | INFINITE
+    end
+    spare = value & 0x3ff_u64
+    value = (value &+ 0x200_u64).unsafe_shr(10)
+    value = value & ~1_u64 if spare == 0x200_u64
+    exponent = 0 if value == 0_u64
+    sign | (exponent.unsafe_to_u64.unsafe_shl(52) &+ value)
+  end
+
+  def self.normal_pack(sign : UInt64, exponent : Int32, value : UInt64) : UInt64
+    return sign if value == 0_u64
+    # A sum may reach bit 63.
+    return pack(sign, exponent &+ 1, jam(value, 1)) if value >= SIGN
+    up = leading_zeros(value) &- 1
+    pack(sign, exponent &- up, value.unsafe_shl(up))
+  end
+
+  # ---- arithmetic ----
+
+  def self.add(a : UInt64, b : UInt64) : UInt64
+    return NOTHING if nan?(a) || nan?(b)
+    a_infinite = (a & ~SIGN) == INFINITE
+    b_infinite = (b & ~SIGN) == INFINITE
+    if a_infinite || b_infinite
+      return NOTHING if a_infinite && b_infinite && a != b
+      return a_infinite ? a : b
+    end
+    # The larger first, its sign decides.
+    a, b = b, a if (a & ~SIGN) < (b & ~SIGN)
+    sign = a & SIGN
+    x = significand(a).unsafe_shl(9)
+    y = jam(significand(b).unsafe_shl(9), scale(a) &- scale(b))
+    if sign == (b & SIGN)
+      return normal_pack(sign, scale(a), x &+ y)
+    end
+    left = x &- y
+    # Two that cancel leave 0, not -0.
+    left == 0_u64 ? 0_u64 : normal_pack(sign, scale(a), left)
+  end
+
+  def self.multiply(a : UInt64, b : UInt64) : UInt64
+    return NOTHING if nan?(a) || nan?(b)
+    sign = (a ^ b) & SIGN
+    a_zero = (a & ~SIGN) == 0_u64
+    b_zero = (b & ~SIGN) == 0_u64
+    if exponent(a) == 0x7ff || exponent(b) == 0x7ff
+      return a_zero || b_zero ? NOTHING : sign | INFINITE
+    end
+    return sign if a_zero || b_zero
+    x = significand(a)
+    y = significand(b)
+    up_x = leading_zeros(x) &- 11
+    up_y = leading_zeros(y) &- 11
+    exponent = scale(a) &- up_x &+ scale(b) &- up_y &- 0x3ff
+    x = x.unsafe_shl(up_x &+ 10)
+    y = y.unsafe_shl(up_y &+ 11)
+    # The high 64 bits of the 128 the product has, with the low ones jammed.
+    x1 = x.unsafe_shr(32)
+    x0 = x & 0xffffffff_u64
+    y1 = y.unsafe_shr(32)
+    y0 = y & 0xffffffff_u64
+    low = x0 &* y0
+    middle = x1 &* y0 &+ low.unsafe_shr(32)
+    other = x0 &* y1 &+ (middle & 0xffffffff_u64)
+    high = x1 &* y1 &+ middle.unsafe_shr(32) &+ other.unsafe_shr(32)
+    rest = (low & 0xffffffff_u64) | (other & 0xffffffff_u64)
+    high = high | 1_u64 if rest != 0_u64
+    normal_pack(sign, exponent, high)
+  end
+
+  def self.divide(a : UInt64, b : UInt64) : UInt64
+    return NOTHING if nan?(a) || nan?(b)
+    sign = (a ^ b) & SIGN
+    a_infinite = (a & ~SIGN) == INFINITE
+    b_infinite = (b & ~SIGN) == INFINITE
+    a_zero = (a & ~SIGN) == 0_u64
+    b_zero = (b & ~SIGN) == 0_u64
+    return NOTHING if (a_infinite && b_infinite) || (a_zero && b_zero)
+    return sign | INFINITE if a_infinite || b_zero
+    return sign if b_infinite || a_zero
+    x = significand(a)
+    y = significand(b)
+    up_x = leading_zeros(x) &- 11
+    up_y = leading_zeros(y) &- 11
+    x = x.unsafe_shl(up_x)
+    y = y.unsafe_shl(up_y)
+    exponent = scale(a) &- up_x &- scale(b) &+ up_y &+ 0x3fe
+    if x < y
+      x = x.unsafe_shl(1)
+      exponent = exponent &- 1
+    end
+    # By hand, a bit at a time, from bit 62 down.
+    quotient = 0_u64
+    63.times do
+      quotient = quotient.unsafe_shl(1)
+      if x >= y
+        x = x &- y
+        quotient = quotient | 1_u64
+      end
+      x = x.unsafe_shl(1)
+    end
+    quotient = quotient | 1_u64 if x != 0_u64
+    pack(sign, exponent, quotient)
+  end
+
+  # ---- comparing ----
+
+  # -1, 0 or 1; and 2 where one of them is not a number, which is neither less
+  # than another nor equal nor more.
+  def self.compare(a : UInt64, b : UInt64) : Int32
+    return 2 if nan?(a) || nan?(b)
+    return 0 if a == b || ((a | b) & ~SIGN) == 0_u64
+    a_below = (a & SIGN) != 0_u64
+    return a_below ? -1 : 1 if a_below != ((b & SIGN) != 0_u64)
+    (a < b) == a_below ? 1 : -1
+  end
+
+  # ---- whole numbers ----
+
+  def self.from_u64(n : UInt64, sign : UInt64 = 0_u64) : UInt64
+    return 0_u64 if n == 0_u64
+    normal_pack(sign, 0x43c, n)
+  end
+
+  def self.from_i64(n : Int64) : UInt64
+    return from_u64(n.unsafe_to_u64) if n >= 0_i64
+    from_u64(0_u64 &- n.unsafe_to_u64, SIGN)
+  end
+
+  # Toward zero. What does not fit gives the nearest that does: iyi checks before
+  # it asks, and `unsafe_to_i32` does not.
+  def self.to_u64(a : UInt64) : UInt64
+    return 0_u64 if nan?(a) || (a & SIGN) != 0_u64
+    e = exponent(a)
+    return 0_u64 if e < 0x3ff
+    return 0xffffffffffffffff_u64 if e > 0x43e
+    shift = e &- 0x433
+    value = significand(a)
+    shift >= 0 ? value.unsafe_shl(shift) : value.unsafe_shr(0 &- shift)
+  end
+
+  def self.to_i64(a : UInt64) : Int64
+    size = to_u64(a & ~SIGN)
+    if (a & SIGN) != 0_u64
+      return (0_u64 &- SIGN).unsafe_to_i64 if size > SIGN
+      return (0_u64 &- size).unsafe_to_i64
+    end
+    (size >= SIGN ? SIGN &- 1_u64 : size).unsafe_to_i64
+  end
+
+  def self.to_i32(a : UInt64) : Int32
+    n = to_i64(a)
+    return 2147483647 if n > 2147483647_i64
+    n < -2147483648_i64 ? -2147483648 : n.unsafe_to_i32
+  end
+
+  def self.to_u32(a : UInt64) : UInt32
+    n = to_u64(a)
+    n > 0xffffffff_u64 ? 0xffffffff_u32 : n.unsafe_to_u32
+  end
+
+  # ---- Float32 ----
+  #
+  # A Float32 is computed as a Float64 and then narrowed. For + - * / that rounds
+  # to the same number as rounding once would, since 53 bits are at least twice
+  # 24 and two more.
+
+  def self.widen(a : UInt32) : UInt64
+    sign = (a & 0x80000000_u32).to_u64.unsafe_shl(32)
+    e = (a.unsafe_shr(23) & 0xff_u32).unsafe_to_i32
+    fraction = (a & 0x7fffff_u32).to_u64
+    if e == 0xff
+      return fraction == 0_u64 ? sign | INFINITE : NOTHING
+    end
+    return sign | (e &+ 896).unsafe_to_u64.unsafe_shl(52) | fraction.unsafe_shl(29) if e != 0
+    return sign if fraction == 0_u64
+    normal_pack(sign, 896, fraction.unsafe_shl(39))
+  end
+
+  def self.narrow(a : UInt64) : UInt32
+    return 0x7fc00000_u32 if nan?(a)
+    sign = a.unsafe_shr(32).unsafe_to_u32 & 0x80000000_u32
+    return sign | 0x7f800000_u32 if exponent(a) == 0x7ff
+    return sign if (a & ~SIGN) == 0_u64
+    # The leading one at bit 30, seven spare bits below.
+    pack32(sign, scale(a) &- 0x381, jam(significand(a), 22))
+  end
+
+  def self.pack32(sign : UInt32, exponent : Int32, value : UInt64) : UInt32
+    if exponent < 0
+      value = jam(value, 0 &- exponent)
+      exponent = 0
+    elsif exponent > 0xfd || (exponent == 0xfd && value &+ 0x40_u64 >= 0x80000000_u64)
+      return sign | 0x7f800000_u32
+    end
+    spare = value & 0x7f_u64
+    value = (value &+ 0x40_u64).unsafe_shr(7)
+    value = value & ~1_u64 if spare == 0x40_u64
+    exponent = 0 if value == 0_u64
+    sign | (exponent.unsafe_to_u32.unsafe_shl(23) &+ value.unsafe_to_u32)
+  end
+
+  # Not by way of a Float64: 64 bits would be rounded twice.
+  def self.from_u64_32(n : UInt64, sign : UInt32 = 0_u32) : UInt32
+    return 0_u32 if n == 0_u64
+    up = leading_zeros(n)
+    pack32(sign, 0xbd &- up, jam(n.unsafe_shl(up), 33))
+  end
+
+  def self.from_i64_32(n : Int64) : UInt32
+    return from_u64_32(n.unsafe_to_u64) if n >= 0_i64
+    from_u64_32(0_u64 &- n.unsafe_to_u64, 0x80000000_u32)
+  end
+end
+
+# Division of 64-bit numbers, which these chips do not have either.
+struct SoftDivision
+  # The quotient, and the remainder where *rest* points. iyi never asks for a
+  # division by zero: `//` panics before.
+  def self.divide(a : UInt64, b : UInt64, rest : UInt64*) : UInt64
+    if a.unsafe_shr(32) == 0_u64 && b.unsafe_shr(32) == 0_u64 && b != 0_u64
+      x = a.unsafe_to_u32
+      y = b.unsafe_to_u32
+      rest.value = x.unsafe_mod(y).to_u64
+      return x.unsafe_div(y).to_u64
+    end
+    if b == 0_u64 || a < b
+      rest.value = a
+      return 0_u64
+    end
+    shift = SoftFloat.leading_zeros(b) &- SoftFloat.leading_zeros(a)
+    b = b.unsafe_shl(shift)
+    quotient = 0_u64
+    while shift >= 0
+      quotient = quotient.unsafe_shl(1)
+      if a >= b
+        a = a &- b
+        quotient = quotient | 1_u64
+      end
+      b = b.unsafe_shr(1)
+      shift = shift &- 1
+    end
+    rest.value = a
+    quotient
+  end
+
+  # Toward zero; what is left has the sign of *a*.
+  def self.divide_signed(a : Int64, b : Int64, rest : Int64*) : Int64
+    x = a < 0_i64 ? 0_u64 &- a.unsafe_to_u64 : a.unsafe_to_u64
+    y = b < 0_i64 ? 0_u64 &- b.unsafe_to_u64 : b.unsafe_to_u64
+    left = 0_u64
+    quotient = divide(x, y, pointerof(left))
+    rest.value = (a < 0_i64 ? 0_u64 &- left : left).unsafe_to_i64
+    ((a < 0_i64) != (b < 0_i64) ? 0_u64 &- quotient : quotient).unsafe_to_i64
+  end
+end

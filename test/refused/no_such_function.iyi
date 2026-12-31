@@ -1,0 +1,6 @@
+# refused: undefined symbol: beep
+lib Vendor
+  fun beep(times : Int32)
+end
+
+Vendor.beep(3)

@@ -1,0 +1,39 @@
+# Turns what a sensor measures into degrees. The LM35, a common one, gives 10
+# millivolts for each degree; the chip sees 3.3 volts as 4095.
+def celsius(measured : Int32) : Float64
+  millivolts = measured * 3300.0 / 4095.0
+  millivolts / 10.0
+end
+
+def fahrenheit(celsius : Float64) : Float64
+  celsius * 1.8 + 32.0
+end
+
+# Stands in for the sensor until there is a real board: five measurements.
+struct Sensor
+  @@next : Int32 = 260
+
+  def self.read : Int32
+    @@next = @@next + 13
+    @@next
+  end
+end
+
+total = 0.0
+5.times do
+  degrees = celsius(Sensor.read)
+  total = total + degrees
+  print degrees
+  print " C, "
+  print fahrenheit(degrees)
+  puts " F"
+end
+print "average "
+puts total / 5.0
+
+# => 22.0 C, 71.6 F
+# => 23.047619 C, 73.485714 F
+# => 24.095238 C, 75.371429 F
+# => 25.142857 C, 77.257143 F
+# => 26.190476 C, 79.142857 F
+# => average 24.095238

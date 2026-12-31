@@ -2,6 +2,7 @@
 # flash and 64 KB of memory.
 require "../../core/core"
 require "../../arch/arm/arm"
+require "../../arch/arm/helpers"
 
 struct Board
   CLOCK = 12000000_u32

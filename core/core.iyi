@@ -7,6 +7,8 @@ require "iyi/macros"
 require "iyi/enum"
 require "iyi/object"
 require "./numbers"
+require "./soft_float"
+require "./floats"
 import std/int
 
 struct Int32
@@ -88,7 +90,7 @@ def print_digits(number : UInt32) : Nil
   Board.write((48_u32 &+ number % 10_u32).unsafe_to_u8)
 end
 
-def puts(line : String | Int32 | UInt32 | Bool) : Nil
+def puts(line : String | Int32 | UInt32 | Int64 | UInt64 | Float64 | Float32 | Bool) : Nil
   print line
   Board.write(10_u8)
 end

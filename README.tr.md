@@ -35,6 +35,7 @@ Mac'te:
 brew install llvm lld qemu
 ./mcu setup
 ./mcu run examples/thermostat.iyi
+./mcu run examples/temperature.iyi qemu-rv32
 ```
 
 Debian ya da Ubuntu'da ilk satır şu: `sudo apt install clang lld llvm qemu-system-arm qemu-system-misc git curl`.
@@ -67,18 +68,26 @@ Köprünün tek kuralı var: tanımadığı şeyi adını söyleyerek reddeder. 
 | Klasör | İçinde ne var? |
 |---|---|
 | `bridge/` | Kütüphane olarak iyi'nin derleyicisi ve LLVM metnini yazan bölüm |
-| `core/` | Her programda bulunanlar: `puts`, `times`, register'lar, panik, açılış |
+| `core/` | Her programda bulunanlar: `puts`, `times`, ondalıklı sayılar, register'lar, panik, açılış |
 | `arch/` | İşlemciye özel olanlar: ARM, RISC-V |
 | `boards/` | Karta özel olanlar: belleği, seri portu |
 | `docs/embedded/tr/` | Bu işin başladığı inceleme |
 
 iyi'nin derleyicisi tek bir commit'ten alınır, çünkü ara kod başka bir commit'te değişebilir. `bridge/compiler.patch` bu kopyada tek satır değiştirir. Böylece C'ye değer olarak verilen bir yapı görülür ve reddedilir.
 
+## Ondalıklı sayılar
+
+Küçük çiplerin çoğunda `Float64` için komut yoktur. iyi-mcu bu hesapları tam sayılarla, iyi içinde yapar (`core/soft_float.iyi`) ve bilgisayarla aynı bitleri verir. Bunu `test/programs/arithmetic.iyi`, `test/oracle/arithmetic.c` ile karşılaştırarak denetler.
+
+Bedeli yer ve zamandır: Ondalıklı sayı kullanan program yaklaşık 5 KB büyür. `Int32`'nin tek komutla yaptığı işlem burada çok sayıda komut ister. Her baytın ya da mikrosaniyenin önemli olduğu yerde onda birlerle say: 23,5 derece için 235.
+
+`puts` noktadan sonra en fazla altı basamak yazar.
+
 ## Henüz yapamadıkları
 
 - Gerçek kartta çalışmak.
 - Nesne oluşturmak: sınıfların `.new`'u, `Array`, `Hash` ve içinde `#{}` olan metinler bellek ister. Bunlar reddedilir.
-- `Float32` ya da `Float64` ile hesap yapmak, `Int64` sayıları bölmek. Bunlar program bağlanırken reddedilir.
+- Karekök, sinüs gibi `std/math` işlemleri. Dört işlem, karşılaştırma ve yuvarlama çalışıyor.
 - C'ye bir yapıyı değer olarak vermek. İşaretçisini ver.
 - Hata ayıklayıcıda kaynak satırlarını göstermek.
 
