@@ -1,0 +1,45 @@
+# The Raspberry Pi Pico 2, on its ARM cores.
+require "../../core/core"
+require "../../arch/arm/arm"
+require "../../arch/arm/helpers"
+require "../../arch/arm/stack_limit"
+require "../../chips/rp2350/rp2350"
+
+# The green light on the board.
+LED = 25
+
+struct Board
+  CLOCK = RP2350::CLOCK
+
+  def self.start : Nil
+    guard_stack
+    RP2350.start
+    Serial.start
+  end
+
+  # The serial port on GP0. With nothing connected the words go nowhere.
+  def self.write(byte : UInt8) : Nil
+    Serial.write(byte)
+  end
+
+  # A chip cannot leave a program. One that is through sleeps, and its pins stay
+  # as they are; one that panicked blinks fast, for who sees only the light.
+  def self.stop(well : Bool) : NoReturn
+    Serial.finish
+    well ? program_ended : program_failed
+  end
+end
+
+fun program_ended : NoReturn
+  while true
+    wait_for_interrupt
+  end
+end
+
+fun program_failed : NoReturn
+  light = Pin.output(LED)
+  while true
+    light.toggle
+    wait 60
+  end
+end

@@ -3,8 +3,13 @@
 require "../../core/core"
 require "../../arch/arm/arm"
 require "../../arch/arm/helpers"
+require "../../arch/arm/semihosting"
 
 struct Board
+  # The emulator has everything running already.
+  def self.start : Nil
+  end
+
   CLOCK = 12000000_u32
 
   # The serial port. QEMU shows it as the terminal.
@@ -12,19 +17,7 @@ struct Board
     Register.new(0x4000C000_u64).value = byte.to_u32
   end
 
-  # Semihosting: the program asks the emulator to end.
   def self.stop(well : Bool) : NoReturn
-    if well
-      asm("movs r0, #0x18
-           ldr r1, =0x20026
-           bkpt #0xab" ::: "r0", "r1", "memory" : "volatile")
-    else
-      asm("movs r0, #0x18
-           ldr r1, =0x20023
-           bkpt #0xab" ::: "r0", "r1", "memory" : "volatile")
-    end
-    while true
-      wait_for_interrupt
-    end
+    Semihosting.stop(well)
   end
 end

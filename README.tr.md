@@ -4,7 +4,7 @@
 
 [iyi](https://iyi.dev) ile mikrodenetleyici programları: altında işletim sistemi, çöp toplayıcı ve C yok.
 
-> **Erken bir deneme.** Programlar iki farklı işlemci türünde, emülatörde çalışıyor. Henüz gerçek bir çipte hiçbir şey çalıştırılmadı.
+> **Erken bir deneme.** Programlar üç farklı işlemci türünde, emülatörde çalışıyor. Raspberry Pi Pico 2 için derleniyor, ama gerçek kartta henüz denenmedi.
 
 ```crystal
 struct Oven
@@ -53,7 +53,36 @@ Debian ya da Ubuntu'da ilk satır şu: `sudo apt install clang lld llvm qemu-sys
 | Kart | İşlemci |
 |---|---|
 | `qemu-cortex-m3` (kart yazılmazsa bu) | ARM Cortex-M3, emülatörde |
+| `qemu-cortex-m33` | Pico 2'deki tür olan ARM Cortex-M33, emülatörde |
 | `qemu-rv32` | 32 bit RISC-V, emülatörde |
+| `pico2` | Raspberry Pi Pico 2, gerçek kart. **Henüz denenmedi** |
+
+## Pico 2'de LED yakmak
+
+```crystal
+led = Pin.output(LED)
+
+while true
+  led.toggle
+  wait 500
+end
+```
+
+```bash
+./mcu run examples/blink.iyi pico2
+```
+
+USB kablosunu takarken kartın BOOTSEL düğmesini basılı tut. Program karta kopyalanır ve kendiliğinden başlar.
+
+| Programda | Ne yapar? |
+|---|---|
+| `Pin.output(25)` | Açıp kapatılan pin: `on`, `off`, `toggle`, `set(true)`. `LED` kartın üzerindeki ışıktır |
+| `Pin.input(15)` | Pin ile GND arasındaki düğme için: `pressed?` |
+| `wait 500` | 500 milisaniye bekler |
+| `microseconds` | Başlangıçtan beri geçen süre; 71 dakikada bir 0'dan başlar |
+| `puts` | GP0'daki seri porta yazar, saniyede 115200 bit. USB'den henüz görünmez |
+
+Panik yapan program ışığı hızlı yakıp söndürür. İşlemci şimdilik 12 MHz'de çalışıyor, en fazla 150 MHz olabilir.
 
 ## Nasıl çalışıyor?
 
@@ -70,7 +99,8 @@ Köprünün tek kuralı var: tanımadığı şeyi adını söyleyerek reddeder. 
 | `bridge/` | Kütüphane olarak iyi'nin derleyicisi ve LLVM metnini yazan bölüm |
 | `core/` | Her programda bulunanlar: `puts`, `times`, ondalıklı sayılar, register'lar, panik, açılış |
 | `arch/` | İşlemciye özel olanlar: ARM, RISC-V |
-| `boards/` | Karta özel olanlar: belleği, seri portu |
+| `chips/` | Çipe özel olanlar: saatler, pinler, zaman |
+| `boards/` | Karta özel olanlar: belleği, ışığı |
 | `docs/embedded/tr/` | Bu işin başladığı inceleme |
 
 iyi'nin derleyicisi tek bir commit'ten alınır, çünkü ara kod başka bir commit'te değişebilir. `bridge/compiler.patch` bu kopyada tek satır değiştirir. Böylece C'ye değer olarak verilen bir yapı görülür ve reddedilir.
@@ -85,7 +115,8 @@ Bedeli yer ve zamandır: Ondalıklı sayı kullanan program yaklaşık 5 KB büy
 
 ## Henüz yapamadıkları
 
-- Gerçek kartta çalışmak.
+- Gerçek kartta çalıştığını söylemek. Pico 2'nin adresleri Raspberry Pi'nin kendi dosyalarıyla karşılaştırıldı (`test/oracle/rp2350.sh`), ama kartın kendisi henüz denenmedi.
+- Sensör okumak: I2C, SPI, analog giriş ve PWM yok.
 - Nesne oluşturmak: sınıfların `.new`'u, `Array`, `Hash` ve içinde `#{}` olan metinler bellek ister. Bunlar reddedilir.
 - Karekök, sinüs gibi `std/math` işlemleri. Dört işlem, karşılaştırma ve yuvarlama çalışıyor.
 - C'ye bir yapıyı değer olarak vermek. İşaretçisini ver.

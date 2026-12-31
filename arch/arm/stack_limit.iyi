@@ -1,0 +1,24 @@
+# Cortex-M33 and its kind know where the stack must stop. A program that calls
+# itself without end then panics; without the limit it would write over its own
+# variables first.
+lib Stack
+  $stack_limit : UInt32
+  $vectors : UInt32
+end
+
+# Also names the vector table, for a debugger that starts the program itself.
+def guard_stack : Nil
+  Register.new(0xE000ED08_u64).value = pointerof(Stack.vectors).address.unsafe_to_u32
+  asm("msr msplim, $0" :: "r"(pointerof(Stack.stack_limit).address.unsafe_to_u32) :: "volatile")
+end
+
+# Every fault. The limit goes first: the stack may be at it, and the words of the
+# panic need some.
+@[Naked]
+fun fault : NoReturn
+  asm("movs r0, #0
+       msr msplim, r0
+       b unhandled" :::: "volatile")
+  while true
+  end
+end

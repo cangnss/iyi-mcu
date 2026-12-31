@@ -177,6 +177,7 @@ def start_program : NoReturn
     Register.new(to).value = 0_u32
     to = to &+ 4_u64
   end
+  Board.start
   Program.iyi_top_level
   Board.stop(true)
 end

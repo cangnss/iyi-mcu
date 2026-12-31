@@ -4,7 +4,7 @@
 
 Programs for microcontrollers in [iyi](https://iyi.dev): no operating system, no garbage collector and no C under them.
 
-> **An early experiment.** Programs run in an emulator, on two kinds of processor. Nothing has run on a real chip yet.
+> **An early experiment.** Programs run in an emulator, on three kinds of processor. The Raspberry Pi Pico 2 is built for, and has not been tried on a real one yet.
 
 ```crystal
 struct Oven
@@ -53,7 +53,36 @@ On Debian or Ubuntu the first line is `sudo apt install clang lld llvm qemu-syst
 | Board | Processor |
 |---|---|
 | `qemu-cortex-m3` (used when none is named) | ARM Cortex-M3, in the emulator |
+| `qemu-cortex-m33` | ARM Cortex-M33, the Pico 2's kind, in the emulator |
 | `qemu-rv32` | 32-bit RISC-V, in the emulator |
+| `pico2` | Raspberry Pi Pico 2, a real board. **Not tried yet** |
+
+## A light on the Pico 2
+
+```crystal
+led = Pin.output(LED)
+
+while true
+  led.toggle
+  wait 500
+end
+```
+
+```bash
+./mcu run examples/blink.iyi pico2
+```
+
+Hold the board's BOOTSEL button while you plug in the USB cable. The program is copied, and starts by itself.
+
+| In a program | What it does |
+|---|---|
+| `Pin.output(25)` | a pin to switch: `on`, `off`, `toggle`, `set(true)`. `LED` is the light on the board |
+| `Pin.input(15)` | a pin for a button between it and GND: `pressed?` |
+| `wait 500` | waits 500 milliseconds |
+| `microseconds` | the time since the start; begins again at 0 every 71 minutes |
+| `puts` | writes to the serial port on GP0, 115200 bits a second. USB does not carry it yet |
+
+A program that panics makes the light blink fast. The processor runs at 12 MHz for now, of the 150 it can.
 
 ## How it works
 
@@ -70,7 +99,8 @@ The bridge has one rule: what it does not know, it refuses by name. A program th
 | `bridge/` | iyi's compiler as a library, and the part that writes LLVM's text |
 | `core/` | what every program has: `puts`, `times`, floats, registers, panics, start-up |
 | `arch/` | what belongs to a processor: ARM, RISC-V |
-| `boards/` | what belongs to a board: its memory, its serial port |
+| `chips/` | what belongs to a chip: clocks, pins, time |
+| `boards/` | what belongs to a board: its memory, its light |
 | `docs/embedded/` | the study this work started from |
 
 iyi's compiler is taken at one commit, because its IR may change with any other. `bridge/compiler.patch` changes one line of that copy, so that a struct handed to C is seen and refused.
@@ -85,7 +115,8 @@ It costs room and time: a program that uses floats is about 5 KB larger, and eac
 
 ## What it cannot do yet
 
-- Run on a real board.
+- Say that it works on a real board. The addresses of the Pico 2 were compared with Raspberry Pi's own headers (`test/oracle/rp2350.sh`); the board itself has not been there.
+- Read sensors: I2C, SPI, analog inputs and PWM are missing.
 - Make objects: `.new` of a class, `Array`, `Hash`, and strings with `#{}` need memory to be made in. They are refused.
 - Roots, sines and the rest of `std/math`. The four operations, comparing and rounding work.
 - Pass a struct to C by value. Pass a pointer to it.

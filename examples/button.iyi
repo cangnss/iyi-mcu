@@ -1,0 +1,10 @@
+# The light is on while the button is pressed. The button goes between GP15 and
+# any pin marked GND.
+# only: pico2
+led = Pin.output(LED)
+button = Pin.input(15)
+
+while true
+  led.set button.pressed?
+  wait 10
+end

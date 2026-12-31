@@ -1,5 +1,5 @@
 # The timer calls an iyi function while the program sleeps.
-# only: qemu-cortex-m3
+# only: qemu-cortex-m3 qemu-cortex-m33
 struct Count
   @@n : UInt32 = 0_u32
 

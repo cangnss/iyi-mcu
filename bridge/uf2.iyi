@@ -1,0 +1,31 @@
+module uf2
+
+# UF2: the program in blocks of 512 bytes, each with the address its 256 bytes
+# go to. The chip shows itself as a USB drive, and writes what is copied there.
+# https://github.com/microsoft/uf2
+
+# *family* says what chip the blocks are for: another one leaves them alone.
+pub def uf2(program : String, address : UInt32, family : UInt32) : String
+  count = (program.bytesize + 255) // 256
+  String.build do |io|
+    count.times do |n|
+      word io, 0x0a324655_u32
+      word io, 0x9e5d5157_u32
+      word io, 0x00002000_u32 # a family is named
+      word io, address + (n * 256).to_u32
+      word io, 256_u32
+      word io, n.to_u32
+      word io, count.to_u32
+      word io, family
+      476.times do |k|
+        at = n * 256 + k
+        io.write_byte(k < 256 && at < program.bytesize ? program.byte_at(at) : 0_u8)
+      end
+      word io, 0x0ab16f30_u32
+    end
+  end
+end
+
+def word(io : String::Builder, value : UInt32) : Nil
+  4.times { |k| io.write_byte(((value >> (k * 8)) & 255_u32).to_u8) }
+end

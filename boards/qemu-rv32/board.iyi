@@ -5,6 +5,10 @@ require "../../arch/riscv/riscv"
 require "../../arch/riscv/helpers"
 
 struct Board
+  # The emulator has everything running already.
+  def self.start : Nil
+  end
+
   def self.write(byte : UInt8) : Nil
     ByteRegister.new(0x10000000_u64).value = byte
   end

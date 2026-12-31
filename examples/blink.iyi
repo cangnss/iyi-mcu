@@ -1,0 +1,8 @@
+# The light on the board goes on and off.
+# only: pico2
+led = Pin.output(LED)
+
+while true
+  led.toggle
+  wait 500
+end

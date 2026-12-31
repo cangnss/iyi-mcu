@@ -1,0 +1,17 @@
+# The program asks the emulator it runs in to end, and says how it went.
+struct Semihosting
+  def self.stop(well : Bool) : NoReturn
+    if well
+      asm("movs r0, #0x18
+           ldr r1, =0x20026
+           bkpt #0xab" ::: "r0", "r1", "memory" : "volatile")
+    else
+      asm("movs r0, #0x18
+           ldr r1, =0x20023
+           bkpt #0xab" ::: "r0", "r1", "memory" : "volatile")
+    end
+    while true
+      wait_for_interrupt
+    end
+  end
+end

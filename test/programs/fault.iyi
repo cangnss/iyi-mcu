@@ -1,5 +1,5 @@
 # An instruction the chip does not have: it calls the fault's function.
-# only: qemu-cortex-m3
+# only: qemu-cortex-m3 qemu-cortex-m33
 # ends: 1
 puts "before"
 asm("udf #0" :::: "volatile")

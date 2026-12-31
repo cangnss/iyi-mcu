@@ -2,6 +2,7 @@
 #
 #   bridge PROGRAM.iyi --core cortex-m3 -o OUT.ll
 #   bridge PROGRAM.ir  --core rv32imc   -o OUT.ll
+#   bridge PROGRAM.bin --uf2 FAMILY ADDRESS -o OUT.uf2
 #
 # iyi's own compiler, built into this tool, reads the program, checks it and
 # writes its IR. That text is then read back and written as LLVM's. The IR is the
@@ -19,6 +20,8 @@ import compiler/foundation/errors::{ErrorTelling}
 import compiler/foundation/working_dir::{settle_working_dir}
 import std/file
 import llvm_text::{Core, write_llvm}
+import uf2::{uf2}
+import std/int
 
 module Bridge
   # 32 bits, and no system named: of what iyi's compiler knows, the nearest.
@@ -38,6 +41,8 @@ module Bridge
     input = ""
     output = ""
     core_name = ""
+    family = nil.as(UInt32?)
+    address = 0_u32
     args = Program.args
     i = 0
     while i < args.size
@@ -48,11 +53,21 @@ module Bridge
       when "--core"
         core_name = args[i + 1]? || ""
         i = i + 2
+      when "--uf2"
+        family = hex(args[i + 1]? || "")
+        address = hex(args[i + 2]? || "")
+        i = i + 3
       else
         stop("bridge: unknown argument #{args[i]}") if !input.empty? || args[i].starts_with?("-")
         input = args[i]
         i = i + 1
       end
+    end
+    if family
+      stop("usage: bridge PROGRAM.bin --uf2 FAMILY ADDRESS -o OUT.uf2") if input.empty? || output.empty?
+      stop("bridge: no such file: #{input}") unless File.exists?(input)
+      File.write(output, uf2(File.read(input), address, family))
+      return
     end
     names = Core.all.map { |c| c.name }.join(", ")
     stop("usage: bridge PROGRAM.iyi --core CORE -o OUT.ll\ncores: #{names}") if input.empty? || output.empty?
@@ -76,6 +91,19 @@ module Bridge
       stop("This program needs what #{core_name} cannot be given yet:\n" + written.refused.map { |r| "  - #{r}" }.join("\n"))
     end
     File.write(output, written.text)
+  end
+
+  # A number written as 0x10000000.
+  def self.hex(text : String) : UInt32
+    value = 0_u64
+    digits = text.starts_with?("0x") ? text[2..-1] : ""
+    stop("bridge: #{text} is not a number like 0x10000000") if digits.empty? || digits.size > 8
+    digits.each_char do |c|
+      place = "0123456789abcdef".index(c)
+      stop("bridge: #{text} is not a number like 0x10000000") if place.nil?
+      value = value * 16_u64 + place.to_u64
+    end
+    value.to_u32
   end
 
   # Runs iyi's compiler up to its IR, and stops with its own words on an error.

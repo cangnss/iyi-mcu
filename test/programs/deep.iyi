@@ -1,0 +1,13 @@
+# A function that calls itself without end reaches the stack's limit and stops.
+# only: qemu-cortex-m33
+# ends: 1
+@[NoInline]
+def down(n : Int32) : Int32
+  n == -1 ? 0 : down(n &+ 1) &+ Register.new(0xE000ED00_u64).value.unsafe_to_i32
+end
+
+puts "before"
+puts down(0)
+
+# => before
+# => panic: an interrupt or fault with no function for it

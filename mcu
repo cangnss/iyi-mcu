@@ -2,7 +2,7 @@
 # Builds and runs iyi programs for microcontrollers.
 #
 #   ./mcu setup                        gets iyi's compiler and builds the bridge (once)
-#   ./mcu run PROGRAM.iyi [BOARD]      builds the program and runs it
+#   ./mcu run PROGRAM.iyi [BOARD]      builds the program and runs it, on a real board too
 #   ./mcu build PROGRAM.iyi [BOARD]    builds it and says how much room it takes
 #   ./mcu test                         runs every test on every board
 #   ./mcu doctor                       says which tools are missing
@@ -37,7 +37,7 @@ boards() { for b in "$root"/boards/*/; do basename "$b"; done; }
 
 doctor() {
   missing=0
-  for t in clang ld.lld llvm-size qemu-system-arm qemu-system-riscv32 git curl tar; do
+  for t in clang ld.lld llvm-size llvm-objcopy qemu-system-arm qemu-system-riscv32 git curl tar; do
     if path=$(tool "$t"); then
       printf '  ok       %-20s %s\n' "$t" "$path"
     else
@@ -53,7 +53,7 @@ doctor() {
       fi
     done
   fi
-  if [ -x "$bridge" ]; then echo "  ok       the bridge"; else echo "  MISSING  the bridge: ./mcu setup"; fi
+  if ready; then echo "  ok       the bridge"; else echo "  MISSING  the bridge, or it is an older one: ./mcu setup"; fi
   [ $missing = 0 ] && return 0
   echo
   case "$(uname -s)" in
@@ -79,6 +79,9 @@ fetch_compiler() {
   ) || die "could not get iyi's compiler"
 }
 
+# Whether the bridge is there, and built from what bridge/ holds now.
+ready() { [ -x "$bridge" ] && [ "$(cat "$bridge.of" 2>/dev/null || true)" = "$(cat "$root"/bridge/* | cksum)" ]; }
+
 setup() {
   fetch_compiler
   echo "Building the bridge: about a minute, and up to 7 GB of memory"
@@ -88,16 +91,18 @@ setup() {
   sh "$compiler/scripts/stage.sh" "${MCU_IYI:-}" "$work/new/bridge" "$root/bridge/main.iyi" seed ||
     die "the bridge was not built"
   mv "$work/new/bridge" "$bridge"
+  cat "$root"/bridge/* | cksum >"$bridge.of"
   echo "Ready. Try:  ./mcu run examples/thermostat.iyi"
 }
 
 # build PROGRAM BOARD: leaves $out/program.elf
 build() {
   program=$1 board=$2
-  [ -x "$bridge" ] || die "the bridge is not built yet: ./mcu setup"
+  ready || die "the bridge is not built yet, or has changed since: ./mcu setup"
   [ -f "$program" ] || die "no such file: $program"
   [ -f "$root/boards/$board/board.conf" ] || die "no board \"$board\". There is: $(boards | tr '\n' ' ')"
   program=$(CDPATH= cd "$(dirname "$program")" && pwd -P)/$(basename "$program")
+  emulator="" uf2_family="" uf2_address="" drive=""
   . "$root/boards/$board/board.conf"
   cc=$(need clang) ld=$(need ld.lld)
   out=$work/$board/$(basename "$program" .iyi)
@@ -108,10 +113,47 @@ build() {
   printf 'require "%s%s"\nrequire "%s%s"\n' "$up" "${root#/}/boards/$board/board" "$up" "$(printf '%s' "${program#/}" | sed 's/\.iyi$//')" >"$out/entry.iyi"
   IYI_PATH=$compiler/src IYI_CACHE_DIR=$work/cache "$bridge" "$out/entry.iyi" --core "$core" -o "$out/program.ll" || return 1
   # Flash is what a chip runs out of first: -Oz.
-  "$cc" $clang -Oz -ffunction-sections -fdata-sections -c "$out/program.ll" -o "$out/program.o" || return 1
-  "$ld" --gc-sections -T "$root/boards/$board/board.ld" "$out/program.o" -o "$out/program.elf" 2>"$out/linker.txt" && return 0
+  "$cc" $clang -Wno-override-module -Oz -ffunction-sections -fdata-sections -c "$out/program.ll" -o "$out/program.o" || return 1
+  "$ld" --gc-sections -T "$root/boards/$board/board.ld" "$out/program.o" -o "$out/program.elf" 2>"$out/linker.txt" && { package; return; }
   cat "$out/linker.txt" >&2
   return 1
+}
+
+# The file a board takes over USB, for one that does.
+package() {
+  [ -n "$uf2_family" ] || return 0
+  "$(need llvm-objcopy)" -O binary "$out/program.elf" "$out/program.bin" &&
+    "$bridge" "$out/program.bin" --uf2 "$uf2_family" "$uf2_address" -o "$out/program.uf2"
+}
+
+# Where the board shows itself as a drive, if it does now. MCU_DRIVE names the
+# place on a system that puts it elsewhere.
+find_drive() {
+  for place in "${MCU_DRIVE:-/Volumes/$drive}" "/Volumes/$drive" "/media/${USER:-}/$drive" "/run/media/${USER:-}/$drive"; do
+    [ -f "$place/INFO_UF2.TXT" ] && { printf '%s\n' "$place"; return 0; }
+  done
+  return 1
+}
+
+# Copies the program to a board on USB. It starts by itself when it is there.
+upload() {
+  if ! place=$(find_drive); then
+    echo "Hold the BOOTSEL button of the board while you plug it in. Waiting for it, two minutes at most."
+    tries=0
+    until place=$(find_drive); do
+      tries=$((tries + 1)); [ $tries -lt 120 ] || die "no board came. The program is here: $out/program.uf2"
+      sleep 1
+    done
+  fi
+  # The board leaves the moment it has everything, and some systems call that an
+  # error: what counts is that the drive is gone.
+  cat "$out/program.uf2" >"$place/program.uf2" 2>/dev/null || true
+  tries=0
+  while [ -d "$place" ]; do
+    tries=$((tries + 1)); [ $tries -lt 20 ] || die "the board did not take the program: copy $out/program.uf2 to $place yourself"
+    sleep 1
+  done
+  echo "The program is on the board and running."
 }
 
 # Runs what was built, for ten seconds at most: a program for a chip may never end.
@@ -146,6 +188,7 @@ case "$command" in
     [ $# -ge 1 ] || die "which program?"
     build "$1" "${2:-$default_board}"
     sizes
+    [ -n "$emulator" ] || { upload; exit; }
     emulate || { code=$?; [ $code != 143 ] || echo "mcu: stopped after ${MCU_SECONDS:-10} seconds"; exit $code; } ;;
   test) . "$root/test/run.sh" ;;
   *) sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
