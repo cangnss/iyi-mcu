@@ -20,9 +20,9 @@ SECTIONS
     LONG(0)
     LONG(fault | 1)
     LONG(tick | 1)
-    /* The 52 interrupts of this chip's own peripherals. */
+    /* The 52 interrupts of this chip's own peripherals. The 14th is USB's. */
     LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1)
-    LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1)
+    LONG(fault | 1) LONG(usb_interrupt | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1)
     LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1)
     LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1) LONG(fault | 1)
 

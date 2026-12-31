@@ -1,0 +1,13 @@
+# Writes to the computer over USB, and blinks with every line.
+# only: pico2
+led = Pin.output(LED)
+seconds = 0
+
+while true
+  print "merhaba, "
+  print seconds
+  puts " seconds"
+  led.toggle
+  wait 1000
+  seconds = seconds + 1
+end

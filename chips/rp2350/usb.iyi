@@ -1,0 +1,516 @@
+# The RP2350's USB port as a serial port of the computer it is plugged into: what
+# the program writes appears there, and what is typed there comes to the program.
+#
+# The computer asks and the chip answers, within milliseconds and at any moment,
+# so this runs in an interrupt, beside the program. The two meet in the buffers
+# below, and only through registers' accesses.
+#
+# Two kindnesses: what is written before anyone listens is kept, the last
+# kilobyte of it; and a computer that sets the speed to 1200 gets the chip back as
+# a drive, ready for the next program (./mcu run does so).
+@[Unsafe("the memory the USB controller and the program share")]
+struct Usb
+  USBCTRL_DPRAM_BASE = 0x50100000_u64
+  USBCTRL_REGS_BASE  = 0x50110000_u64
+
+  USB_ADDR_ENDP_OFFSET    = 0x00_u64
+  USB_MAIN_CTRL_OFFSET    = 0x40_u64
+  USB_SIE_CTRL_OFFSET     = 0x4c_u64
+  USB_SIE_STATUS_OFFSET   = 0x50_u64
+  USB_BUFF_STATUS_OFFSET  = 0x58_u64
+  USB_EP_STALL_ARM_OFFSET = 0x68_u64
+  USB_USB_MUXING_OFFSET   = 0x74_u64
+  USB_USB_PWR_OFFSET      = 0x78_u64
+  USB_INTE_OFFSET         = 0x90_u64
+  USB_INTS_OFFSET         = 0x98_u64
+
+  RESETS_RESET_USBCTRL_BITS                = 0x10000000_u32
+  USB_MAIN_CTRL_CONTROLLER_EN_BITS         = 0x00000001_u32
+  USB_SIE_CTRL_EP0_INT_1BUF_BITS           = 0x20000000_u32
+  USB_SIE_CTRL_PULLUP_EN_BITS              = 0x00010000_u32
+  USB_SIE_STATUS_BUS_RESET_BITS            = 0x00080000_u32
+  USB_SIE_STATUS_SETUP_REC_BITS            = 0x00020000_u32
+  USB_SIE_STATUS_RESUME_BITS               = 0x00000800_u32
+  USB_SIE_STATUS_SUSPENDED_BITS            = 0x00000010_u32
+  USB_USB_MUXING_TO_PHY_BITS               = 0x00000001_u32
+  USB_USB_MUXING_SOFTCON_BITS              = 0x00000008_u32
+  USB_USB_PWR_VBUS_DETECT_BITS             = 0x00000004_u32
+  USB_USB_PWR_VBUS_DETECT_OVERRIDE_EN_BITS = 0x00000008_u32
+  USB_INTS_SETUP_REQ_BITS                  = 0x00010000_u32
+  USB_INTS_DEV_RESUME_FROM_HOST_BITS       = 0x00008000_u32
+  USB_INTS_DEV_SUSPEND_BITS                = 0x00004000_u32
+  USB_INTS_BUS_RESET_BITS                  = 0x00001000_u32
+  USB_INTS_BUFF_STATUS_BITS                = 0x00000010_u32
+  USB_BUFF_STATUS_EP0_IN_BITS              = 0x00000001_u32
+  USB_BUFF_STATUS_EP0_OUT_BITS             = 0x00000002_u32
+  USB_BUFF_STATUS_EP2_IN_BITS              = 0x00000010_u32
+  USB_BUFF_STATUS_EP2_OUT_BITS             = 0x00000020_u32
+  USB_BUF_CTRL_FULL                        = 0x00008000_u32
+  USB_BUF_CTRL_DATA1_PID                   = 0x00002000_u32
+  USB_BUF_CTRL_STALL                       = 0x00000800_u32
+  USB_BUF_CTRL_AVAIL                       = 0x00000400_u32
+  USB_BUF_CTRL_LEN_MASK                    = 0x000003FF_u32
+
+  # Writing a one here clears the bit of the register 0x3000 below.
+  CLEAR = 0x3000_u64
+
+  # Places in the controller's memory: its order is fixed up to 0x180.
+  EP1_IN_CONTROL  = 0x008_u64
+  EP2_IN_CONTROL  = 0x010_u64
+  EP2_OUT_CONTROL = 0x014_u64
+  EP0_IN_BUFFER   = 0x080_u64
+  EP0_OUT_BUFFER  = 0x084_u64
+  EP2_IN_BUFFER   = 0x090_u64
+  EP2_OUT_BUFFER  = 0x094_u64
+  EP0_DATA        = 0x100_u64
+  EP1_IN_DATA     = 0x180_u64
+  EP2_IN_DATA     = 0x1c0_u64
+  EP2_OUT_DATA    = 0x200_u64
+
+  # ---- what the chip says it is ----
+
+  # Two numbers name a kind of device. These are pid.codes' for trying things
+  # out: a product needs its own.
+  DEVICE = "\x12\x01\x00\x02\xef\x02\x01\x40\x09\x12\x01\x00\x00\x01\x01\x02\x03\x01"
+
+  # A serial port, as USB describes one: a part for its settings (interface 0),
+  # and a part for the bytes (interface 1, endpoint 2 both ways).
+  CONFIGURATION = "\x09\x02\x4b\x00\x02\x01\x00\x80\x32" \
+                  "\x08\x0b\x00\x02\x02\x02\x00\x00" \
+                  "\x09\x04\x00\x00\x01\x02\x02\x00\x00" \
+                  "\x05\x24\x00\x20\x01" \
+                  "\x05\x24\x01\x00\x01" \
+                  "\x04\x24\x02\x02" \
+                  "\x05\x24\x06\x00\x01" \
+                  "\x07\x05\x81\x03\x08\x00\x10" \
+                  "\x09\x04\x01\x00\x02\x0a\x00\x00\x00" \
+                  "\x07\x05\x02\x02\x40\x00\x00" \
+                  "\x07\x05\x82\x02\x40\x00\x00"
+
+  # ./mcu finds the port by the last of these.
+  NAMES = {"iyi", "Raspberry Pi Pico 2 with iyi", "iyi"}
+
+  # ---- what the interrupt and the program share ----
+
+  OUT_ROOM = 1024_u32
+  IN_ROOM  =  256_u32
+
+  @@out_bytes = uninitialized UInt8[1024]
+  @@out_head : UInt32 = 0_u32 # where the program writes next
+  @@out_tail : UInt32 = 0_u32 # what goes to the computer next
+  @@in_bytes = uninitialized UInt8[256]
+  @@in_head : UInt32 = 0_u32
+  @@in_tail : UInt32 = 0_u32
+  @@listening : UInt32 = 0_u32 # a program on the computer has the port open
+  @@asleep : UInt32 = 0_u32    # nothing moves on the cable
+  @@deaf : UInt32 = 0_u32      # it is open, and nobody reads
+
+  # ---- the interrupt's own ----
+
+  @@configured : Bool = false
+  @@sending : Bool = false   # a packet for the computer is with the controller
+  @@sent_full : Bool = false # the last one was full, so the end is not told yet
+  @@receiving : Bool = false # the controller may take a packet from the computer
+  @@out_odd : Bool = false   # packets go odd, even, odd: which is next
+  @@in_odd : Bool = false
+  @@address : UInt32 = 0_u32 # to be taken once the answer to it is away
+  @@answer : UInt64 = 0_u64  # what is left of a long answer: where, how much
+  @@answer_size : Int32 = 0
+  @@answer_at : Int32 = 0
+  @@answer_left : Int32 = 0
+  @@answer_as_text : Bool = false
+  @@answer_ends_early : Bool = false
+  @@answer_odd : Bool = true
+  @@expect_speed : Bool = false # the next bytes are the port's settings
+  @@settings_low : UInt32 = 115200_u32
+  @@settings_high : UInt32 = 0x080000_u32 # 8 bits, no parity, 1 stop bit
+
+  def self.cell(variable : UInt32*) : Register
+    Register.new(variable.address)
+  end
+
+  def self.register(offset : UInt64) : Register
+    Register.new(USBCTRL_REGS_BASE &+ offset)
+  end
+
+  def self.memory(offset : UInt64) : Register
+    Register.new(USBCTRL_DPRAM_BASE &+ offset)
+  end
+
+  def self.byte(offset : UInt64) : ByteRegister
+    ByteRegister.new(USBCTRL_DPRAM_BASE &+ offset)
+  end
+
+  def self.start : Nil
+    RP2350.restart RESETS_RESET_USBCTRL_BITS
+    1024.times { |i| memory(i.to_u64 &* 4_u64).value = 0_u32 }
+    register(USB_USB_MUXING_OFFSET).value = USB_USB_MUXING_TO_PHY_BITS | USB_USB_MUXING_SOFTCON_BITS
+    # The board has no wire to tell whether a cable is in: say yes.
+    register(USB_USB_PWR_OFFSET).value = USB_USB_PWR_VBUS_DETECT_BITS | USB_USB_PWR_VBUS_DETECT_OVERRIDE_EN_BITS
+    register(USB_MAIN_CTRL_OFFSET).value = USB_MAIN_CTRL_CONTROLLER_EN_BITS
+    register(USB_INTE_OFFSET).value = USB_INTS_BUFF_STATUS_BITS | USB_INTS_BUS_RESET_BITS | USB_INTS_SETUP_REQ_BITS |
+                                      USB_INTS_DEV_SUSPEND_BITS | USB_INTS_DEV_RESUME_FROM_HOST_BITS
+    # The processor's own switch for interrupt 14, and then the computer may see us.
+    Register.new(0xE000E100_u64).value = 1_u32 << 14
+    register(USB_SIE_CTRL_OFFSET).value = USB_SIE_CTRL_EP0_INT_1BUF_BITS | USB_SIE_CTRL_PULLUP_EN_BITS
+  end
+
+  # ---- for the program ----
+
+  def self.write(byte : UInt8) : Nil
+    make_room
+    without_interrupts do
+      head = cell(pointerof(@@out_head)).value
+      following = (head &+ 1_u32) & (OUT_ROOM &- 1_u32)
+      tail = cell(pointerof(@@out_tail))
+      # Still full: the oldest byte goes.
+      tail.value = (tail.value &+ 1_u32) & (OUT_ROOM &- 1_u32) if following == tail.value
+      ByteRegister.new(pointerof(@@out_bytes).address &+ head.to_u64).value = byte
+      cell(pointerof(@@out_head)).value = following
+      send_more
+    end
+  end
+
+  # Someone who listens gets every byte, so a full buffer waits for them: a tenth
+  # of a second at most, and not again until they read.
+  def self.make_room : Nil
+    return unless full? && open? && cell(pointerof(@@deaf)).value == 0_u32
+    start = microseconds
+    while full? && open?
+      # Also where interrupts cannot come, as in a panic.
+      without_interrupts { work }
+      if microseconds &- start > 100000_u32
+        cell(pointerof(@@deaf)).value = 1_u32
+        return
+      end
+    end
+  end
+
+  def self.full? : Bool
+    ((cell(pointerof(@@out_head)).value &+ 1_u32) & (OUT_ROOM &- 1_u32)) == cell(pointerof(@@out_tail)).value
+  end
+
+  def self.open? : Bool
+    cell(pointerof(@@listening)).value == 1_u32 && cell(pointerof(@@asleep)).value == 0_u32
+  end
+
+  # The next byte the computer sent, or nil when there is none.
+  def self.read? : UInt8?
+    tail = cell(pointerof(@@in_tail))
+    return nil if tail.value == cell(pointerof(@@in_head)).value
+    byte = ByteRegister.new(pointerof(@@in_bytes).address &+ tail.value.to_u64).value
+    without_interrupts do
+      tail.value = (tail.value &+ 1_u32) & (IN_ROOM &- 1_u32)
+      receive_more
+    end
+    byte
+  end
+
+  # ---- the interrupt ----
+
+  def self.work : Nil
+    status = register(USB_INTS_OFFSET).value
+    # What ended before what begins: an answer that is away, then a new question.
+    buffers_done if (status & USB_INTS_BUFF_STATUS_BITS) != 0_u32
+    if (status & USB_INTS_BUS_RESET_BITS) != 0_u32
+      register(USB_SIE_STATUS_OFFSET &+ CLEAR).value = USB_SIE_STATUS_BUS_RESET_BITS
+      forget
+    end
+    if (status & USB_INTS_DEV_SUSPEND_BITS) != 0_u32
+      register(USB_SIE_STATUS_OFFSET &+ CLEAR).value = USB_SIE_STATUS_SUSPENDED_BITS
+      cell(pointerof(@@asleep)).value = 1_u32
+    end
+    if (status & USB_INTS_DEV_RESUME_FROM_HOST_BITS) != 0_u32
+      register(USB_SIE_STATUS_OFFSET &+ CLEAR).value = USB_SIE_STATUS_RESUME_BITS
+      cell(pointerof(@@asleep)).value = 0_u32
+      send_more
+    end
+    if (status & USB_INTS_SETUP_REQ_BITS) != 0_u32
+      register(USB_SIE_STATUS_OFFSET &+ CLEAR).value = USB_SIE_STATUS_SETUP_REC_BITS
+      cell(pointerof(@@asleep)).value = 0_u32
+      asked
+    end
+  end
+
+  # The computer starts over with us.
+  def self.forget : Nil
+    register(USB_ADDR_ENDP_OFFSET).value = 0_u32
+    @@address = 0_u32
+    @@configured = false
+    @@sending = false
+    @@receiving = false
+    @@answer_left = 0
+    @@answer_ends_early = false
+    @@expect_speed = false
+    cell(pointerof(@@listening)).value = 0_u32
+    cell(pointerof(@@asleep)).value = 0_u32
+    cell(pointerof(@@deaf)).value = 0_u32
+  end
+
+  # Hands a buffer to the controller. It runs on a clock of its own, so the word
+  # goes first and the bit that gives it away a few turns later.
+  def self.hand(control : UInt64, value : UInt32, odd : Bool) : Nil
+    value = value | USB_BUF_CTRL_DATA1_PID if odd
+    memory(control).value = value
+    asm("nop
+         nop
+         nop
+         nop
+         nop
+         nop
+         nop
+         nop
+         nop
+         nop
+         nop
+         nop" :::: "volatile")
+    memory(control).value = value | USB_BUF_CTRL_AVAIL
+  end
+
+  def self.buffers_done : Nil
+    done = register(USB_BUFF_STATUS_OFFSET).value
+    register(USB_BUFF_STATUS_OFFSET &+ CLEAR).value = done
+    answer_away if (done & USB_BUFF_STATUS_EP0_IN_BITS) != 0_u32
+    settings_came if (done & USB_BUFF_STATUS_EP0_OUT_BITS) != 0_u32 && @@expect_speed
+    if (done & USB_BUFF_STATUS_EP2_IN_BITS) != 0_u32
+      @@sending = false
+      cell(pointerof(@@deaf)).value = 0_u32
+      send_more
+    end
+    if (done & USB_BUFF_STATUS_EP2_OUT_BITS) != 0_u32
+      @@receiving = false
+      take
+      receive_more
+    end
+  end
+
+  # ---- the bytes ----
+
+  # The next packet for the computer, if there is something and it can go.
+  def self.send_more : Nil
+    return if @@sending || !@@configured || !open?
+    head = cell(pointerof(@@out_head)).value
+    tail = cell(pointerof(@@out_tail)).value
+    return if head == tail && !@@sent_full
+    count = 0_u32
+    while tail != head && count < 64_u32
+      byte(EP2_IN_DATA &+ count.to_u64).value = ByteRegister.new(pointerof(@@out_bytes).address &+ tail.to_u64).value
+      tail = (tail &+ 1_u32) & (OUT_ROOM &- 1_u32)
+      count = count &+ 1_u32
+    end
+    cell(pointerof(@@out_tail)).value = tail
+    @@sending = true
+    # A computer waits for more after a full packet: an empty one says that is all.
+    @@sent_full = count == 64_u32
+    hand EP2_IN_BUFFER, count | USB_BUF_CTRL_FULL, @@out_odd
+    @@out_odd = !@@out_odd
+  end
+
+  def self.take : Nil
+    count = memory(EP2_OUT_BUFFER).value & USB_BUF_CTRL_LEN_MASK
+    head = cell(pointerof(@@in_head)).value
+    at = 0_u32
+    while at < count
+      ByteRegister.new(pointerof(@@in_bytes).address &+ head.to_u64).value = byte(EP2_OUT_DATA &+ at.to_u64).value
+      head = (head &+ 1_u32) & (IN_ROOM &- 1_u32)
+      at = at &+ 1_u32
+    end
+    cell(pointerof(@@in_head)).value = head
+  end
+
+  # Lets the computer send once there is room for all it may send at once. Until
+  # then it is told to wait, and nothing is lost.
+  def self.receive_more : Nil
+    return if @@receiving || !@@configured
+    used = (cell(pointerof(@@in_head)).value &- cell(pointerof(@@in_tail)).value) & (IN_ROOM &- 1_u32)
+    return if used &+ 64_u32 >= IN_ROOM
+    @@receiving = true
+    hand EP2_OUT_BUFFER, 64_u32, @@in_odd
+    @@in_odd = !@@in_odd
+  end
+
+  # ---- questions and answers ----
+
+  def self.asked : Nil
+    first = memory(0_u64).value
+    kind = first & 0xffff_u32 # who is asked, and what
+    value = first >> 16
+    second = memory(4_u64).value
+    index = second & 0xffff_u32
+    length = (second >> 16).unsafe_to_i32
+
+    @@answer_odd = true
+    @@answer_left = 0
+    @@answer_ends_early = false
+    @@expect_speed = false
+
+    case kind
+    when 0x0680_u32 # GET_DESCRIPTOR
+      describe value, length
+    when 0x0500_u32 # SET_ADDRESS
+      @@address = value & 127_u32
+      agree
+    when 0x0900_u32 # SET_CONFIGURATION
+      configure if value == 1_u32
+      agree
+    when 0x0880_u32 # GET_CONFIGURATION
+      short (@@configured ? 1_u32 : 0_u32), 1, length
+    when 0x0080_u32, 0x0081_u32, 0x0082_u32 # GET_STATUS: nothing special
+      short 0_u32, 2, length
+    when 0x0a81_u32 # GET_INTERFACE: there is one of each
+      short 0_u32, 1, length
+    when 0x0b01_u32 # SET_INTERFACE
+      agree
+    when 0x0102_u32 # CLEAR_FEATURE of an endpoint: it counts from even again
+      start_over index
+      agree
+    when 0x2021_u32 # SET_LINE_CODING: seven bytes follow
+      @@expect_speed = true
+      hand EP0_OUT_BUFFER, 64_u32, true
+    when 0x21a1_u32 # GET_LINE_CODING
+      memory(EP0_DATA).value = @@settings_low
+      memory(EP0_DATA &+ 4_u64).value = @@settings_high
+      send_answer length < 7 ? length : 7
+    when 0x2221_u32 # SET_CONTROL_LINE_STATE: a program opened the port, or closed it
+      cell(pointerof(@@listening)).value = value & 1_u32
+      cell(pointerof(@@deaf)).value = 0_u32
+      agree
+      send_more
+    else
+      refuse
+    end
+  end
+
+  # An answer with nothing in it: done.
+  def self.agree : Nil
+    send_answer 0
+  end
+
+  # No such thing here. The next question clears it.
+  def self.refuse : Nil
+    register(USB_EP_STALL_ARM_OFFSET).value = 3_u32
+    memory(EP0_IN_BUFFER).value = USB_BUF_CTRL_STALL
+    memory(EP0_OUT_BUFFER).value = USB_BUF_CTRL_STALL
+  end
+
+  def self.short(value : UInt32, size : Int32, length : Int32) : Nil
+    memory(EP0_DATA).value = value
+    send_answer length < size ? length : size
+  end
+
+  def self.send_answer(count : Int32) : Nil
+    hand EP0_IN_BUFFER, count.unsafe_to_u32 | USB_BUF_CTRL_FULL, @@answer_odd
+    @@answer_odd = !@@answer_odd
+  end
+
+  def self.describe(value : UInt32, length : Int32) : Nil
+    case value
+    when 0x0100_u32 then answer DEVICE, false, length
+    when 0x0200_u32 then answer CONFIGURATION, false, length
+    when 0x0300_u32 then short 0x04090304_u32, 4, length # names are in English
+    when 0x0301_u32 then answer NAMES[0], true, length
+    when 0x0302_u32 then answer NAMES[1], true, length
+    when 0x0303_u32 then answer NAMES[2], true, length
+    else                 refuse
+    end
+  end
+
+  # Starts an answer of any length. Names go with two bytes to a letter, and two
+  # in front that say how long they are.
+  def self.answer(what : String, as_text : Bool, length : Int32) : Nil
+    @@answer = what.as(Pointer(UInt8)).address &+ 12_u64
+    @@answer_as_text = as_text
+    size = as_text ? what.bytesize &* 2 &+ 2 : what.bytesize
+    @@answer_size = size
+    @@answer_ends_early = size < length
+    @@answer_left = size < length ? size : length
+    @@answer_at = 0
+    answer_more
+  end
+
+  def self.answer_byte(at : Int32) : UInt8
+    return (Pointer(UInt8).new(@@answer) + at.to_i64).value unless @@answer_as_text
+    return @@answer_size.unsafe_to_u8 if at == 0
+    return 3_u8 if at == 1
+    return 0_u8 if (at & 1) == 1
+    (Pointer(UInt8).new(@@answer) + (at.unsafe_shr(1) &- 1).to_i64).value
+  end
+
+  def self.answer_more : Nil
+    count = @@answer_left < 64 ? @@answer_left : 64
+    count.times { |i| byte(EP0_DATA &+ i.to_u64).value = answer_byte(@@answer_at &+ i) }
+    @@answer_at = @@answer_at &+ count
+    @@answer_left = @@answer_left &- count
+    # Shorter than asked for, and a whole number of packets: an empty one ends it.
+    @@answer_ends_early = false if count < 64
+    send_answer count
+  end
+
+  def self.answer_away : Nil
+    if @@address != 0_u32
+      register(USB_ADDR_ENDP_OFFSET).value = @@address
+      @@address = 0_u32
+    elsif @@answer_left > 0 || @@answer_ends_early
+      answer_more
+    else
+      # The computer closes with an empty packet of its own.
+      hand EP0_OUT_BUFFER, 0_u32, true
+    end
+  end
+
+  def self.settings_came : Nil
+    @@expect_speed = false
+    @@settings_low = memory(EP0_DATA).value
+    @@settings_high = memory(EP0_DATA &+ 4_u64).value & 0xffffff_u32
+    agree
+    restart_as_drive if @@settings_low == 1200_u32
+  end
+
+  def self.configure : Nil
+    enabled = 0xa0000000_u32 # on, with an interrupt for each packet
+    memory(EP1_IN_CONTROL).value = enabled | (3_u32 << 26) | EP1_IN_DATA.unsafe_to_u32
+    memory(EP2_IN_CONTROL).value = enabled | (2_u32 << 26) | EP2_IN_DATA.unsafe_to_u32
+    memory(EP2_OUT_CONTROL).value = enabled | (2_u32 << 26) | EP2_OUT_DATA.unsafe_to_u32
+    @@configured = true
+    start_over 0x82_u32
+    start_over 0x02_u32
+  end
+
+  def self.start_over(endpoint : UInt32) : Nil
+    if endpoint == 0x82_u32
+      memory(EP2_IN_BUFFER).value = 0_u32
+      @@out_odd = false
+      @@sending = false
+      @@sent_full = false
+      send_more
+    elsif endpoint == 0x02_u32
+      memory(EP2_OUT_BUFFER).value = 0_u32
+      @@in_odd = false
+      @@receiving = false
+      receive_more
+    end
+  end
+end
+
+fun usb_interrupt : Nil
+  Usb.work
+end
+
+# Asks the chip's own fixed program for its `reboot` ("RB"), and through it to
+# start as a USB drive, in a tenth of a second.
+@[Naked]
+fun restart_as_drive : Nil
+  asm("push {r4, lr}
+       movw r0, #0x4252
+       movs r1, #4
+       movs r2, #0x16
+       ldrh r2, [r2]
+       blx r2
+       mov r4, r0
+       movs r0, #2
+       movs r1, #100
+       movs r2, #0
+       movs r3, #0
+       blx r4
+       pop {r4, pc}" :::: "volatile")
+end

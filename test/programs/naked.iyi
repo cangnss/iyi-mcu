@@ -1,0 +1,21 @@
+# A function that is only assembly returns by itself, so it must stay a function:
+# copied into its caller, its return would leave the caller too.
+# only: qemu-cortex-m3 qemu-cortex-m33
+@[Naked]
+fun seven : Int32
+  asm("movs r0, #7
+       bx lr" :::: "volatile")
+  0
+end
+
+def twice : Int32
+  sum = seven
+  sum = sum + seven
+  sum
+end
+
+puts twice
+puts "still here"
+
+# => 14
+# => still here

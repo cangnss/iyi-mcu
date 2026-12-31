@@ -12,6 +12,9 @@ struct RP2350
   TICKS_BASE      = 0x40108000_u64
   SIO_BASE        = 0xd0000000_u64
 
+  PLL_SYS_BASE = 0x40050000_u64
+  PLL_USB_BASE = 0x40058000_u64
+
   RESETS_RESET_OFFSET              = 0x00_u64
   RESETS_RESET_DONE_OFFSET         = 0x08_u64
   CLOCKS_CLK_REF_CTRL_OFFSET       = 0x30_u64
@@ -20,6 +23,11 @@ struct RP2350
   CLOCKS_CLK_SYS_SELECTED_OFFSET   = 0x44_u64
   CLOCKS_CLK_PERI_CTRL_OFFSET      = 0x48_u64
   CLOCKS_CLK_SYS_RESUS_CTRL_OFFSET = 0x84_u64
+  CLOCKS_CLK_USB_CTRL_OFFSET       = 0x60_u64
+  PLL_CS_OFFSET                    = 0x00_u64
+  PLL_PWR_OFFSET                   = 0x04_u64
+  PLL_FBDIV_INT_OFFSET             = 0x08_u64
+  PLL_PRIM_OFFSET                  = 0x0c_u64
   XOSC_CTRL_OFFSET                 = 0x00_u64
   XOSC_STATUS_OFFSET               = 0x04_u64
   XOSC_STARTUP_OFFSET              = 0x0c_u64
@@ -42,33 +50,40 @@ struct RP2350
   IO_BANK0_GPIO0_CTRL_OFFSET       = 0x04_u64
   PADS_BANK0_GPIO0_OFFSET          = 0x04_u64
 
-  RESETS_RESET_IO_BANK0_BITS                 = 0x00000040_u32
-  RESETS_RESET_PADS_BANK0_BITS               = 0x00000200_u32
-  RESETS_RESET_TIMER0_BITS                   = 0x00800000_u32
-  RESETS_RESET_UART0_BITS                    = 0x04000000_u32
-  XOSC_CTRL_FREQ_RANGE_VALUE_1_15MHZ         =      0xaa0_u32
-  XOSC_CTRL_ENABLE_VALUE_ENABLE              =      0xfab_u32
-  XOSC_STATUS_STABLE_BITS                    = 0x80000000_u32
-  CLOCKS_CLK_REF_CTRL_SRC_VALUE_XOSC_CLKSRC  =        0x2_u32
-  CLOCKS_CLK_PERI_CTRL_ENABLE_BITS           = 0x00000800_u32
-  TICKS_TIMER0_CTRL_ENABLE_BITS              = 0x00000001_u32
-  UART_UARTFR_TXFF_BITS                      = 0x00000020_u32
-  UART_UARTFR_BUSY_BITS                      = 0x00000008_u32
-  UART_UARTLCR_H_WLEN_BITS                   = 0x00000060_u32
-  UART_UARTLCR_H_FEN_BITS                    = 0x00000010_u32
-  UART_UARTCR_UARTEN_BITS                    = 0x00000001_u32
-  UART_UARTCR_TXE_BITS                       = 0x00000100_u32
-  UART_UARTCR_RXE_BITS                       = 0x00000200_u32
-  PADS_BANK0_GPIO0_ISO_BITS                  = 0x00000100_u32
-  PADS_BANK0_GPIO0_IE_BITS                   = 0x00000040_u32
-  PADS_BANK0_GPIO0_PUE_BITS                  = 0x00000008_u32
-  PADS_BANK0_GPIO0_SCHMITT_BITS              = 0x00000002_u32
-  IO_BANK0_GPIO0_CTRL_FUNCSEL_VALUE_SIO_0    =       0x05_u32
-  IO_BANK0_GPIO0_CTRL_FUNCSEL_VALUE_UART0_TX =       0x02_u32
+  RESETS_RESET_IO_BANK0_BITS                       = 0x00000040_u32
+  RESETS_RESET_PADS_BANK0_BITS                     = 0x00000200_u32
+  RESETS_RESET_TIMER0_BITS                         = 0x00800000_u32
+  RESETS_RESET_UART0_BITS                          = 0x04000000_u32
+  RESETS_RESET_PLL_SYS_BITS                        = 0x00004000_u32
+  RESETS_RESET_PLL_USB_BITS                        = 0x00008000_u32
+  CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX =        0x1_u32
+  CLOCKS_CLK_USB_CTRL_ENABLE_BITS                  = 0x00000800_u32
+  PLL_CS_LOCK_BITS                                 = 0x80000000_u32
+  PLL_PWR_PD_BITS                                  = 0x00000001_u32
+  PLL_PWR_VCOPD_BITS                               = 0x00000020_u32
+  PLL_PWR_POSTDIVPD_BITS                           = 0x00000008_u32
+  XOSC_CTRL_FREQ_RANGE_VALUE_1_15MHZ               =      0xaa0_u32
+  XOSC_CTRL_ENABLE_VALUE_ENABLE                    =      0xfab_u32
+  XOSC_STATUS_STABLE_BITS                          = 0x80000000_u32
+  CLOCKS_CLK_REF_CTRL_SRC_VALUE_XOSC_CLKSRC        =        0x2_u32
+  CLOCKS_CLK_PERI_CTRL_ENABLE_BITS                 = 0x00000800_u32
+  TICKS_TIMER0_CTRL_ENABLE_BITS                    = 0x00000001_u32
+  UART_UARTFR_TXFF_BITS                            = 0x00000020_u32
+  UART_UARTFR_BUSY_BITS                            = 0x00000008_u32
+  UART_UARTLCR_H_WLEN_BITS                         = 0x00000060_u32
+  UART_UARTLCR_H_FEN_BITS                          = 0x00000010_u32
+  UART_UARTCR_UARTEN_BITS                          = 0x00000001_u32
+  UART_UARTCR_TXE_BITS                             = 0x00000100_u32
+  UART_UARTCR_RXE_BITS                             = 0x00000200_u32
+  PADS_BANK0_GPIO0_ISO_BITS                        = 0x00000100_u32
+  PADS_BANK0_GPIO0_IE_BITS                         = 0x00000040_u32
+  PADS_BANK0_GPIO0_PUE_BITS                        = 0x00000008_u32
+  PADS_BANK0_GPIO0_SCHMITT_BITS                    = 0x00000002_u32
+  IO_BANK0_GPIO0_CTRL_FUNCSEL_VALUE_SIO_0          =       0x05_u32
+  IO_BANK0_GPIO0_CTRL_FUNCSEL_VALUE_UART0_TX       =       0x02_u32
 
-  # The crystal on the board. The processor runs straight from it: slower than
-  # the 150 MHz it can, with less that can go wrong.
-  CLOCK = 12000000_u32
+  # What the processor runs at, and the serial port with it.
+  CLOCK = 150000000_u32
 
   def self.at(base : UInt64, offset : UInt64) : Register
     Register.new(base &+ offset)
@@ -93,18 +108,42 @@ struct RP2350
 
     at(CLOCKS_BASE, CLOCKS_CLK_REF_CTRL_OFFSET).value = CLOCKS_CLK_REF_CTRL_SRC_VALUE_XOSC_CLKSRC
     until_set at(CLOCKS_BASE, CLOCKS_CLK_REF_SELECTED_OFFSET), 1_u32 << 2
+
+    # The crystal gives 12 MHz. Multiplied to 1500 and divided by 5 and 2 that is
+    # the processor's 150; to 1200 and by 5 and 5, the 48 that USB asks for.
+    multiply PLL_SYS_BASE, RESETS_RESET_PLL_SYS_BITS, 125_u32, 5_u32, 2_u32
+    multiply PLL_USB_BASE, RESETS_RESET_PLL_USB_BITS, 100_u32, 5_u32, 5_u32
+    at(CLOCKS_BASE, CLOCKS_CLK_SYS_CTRL_OFFSET).value = CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX
+    until_set at(CLOCKS_BASE, CLOCKS_CLK_SYS_SELECTED_OFFSET), 1_u32 << 1
+    at(CLOCKS_BASE, CLOCKS_CLK_USB_CTRL_OFFSET).value = CLOCKS_CLK_USB_CTRL_ENABLE_BITS
     at(CLOCKS_BASE, CLOCKS_CLK_PERI_CTRL_OFFSET).value = CLOCKS_CLK_PERI_CTRL_ENABLE_BITS
 
     # Peripherals are held in reset until someone wants them.
-    wanted = RESETS_RESET_IO_BANK0_BITS | RESETS_RESET_PADS_BANK0_BITS | RESETS_RESET_TIMER0_BITS | RESETS_RESET_UART0_BITS
-    resets = at(RESETS_BASE, RESETS_RESET_OFFSET)
-    resets.value = resets.value | wanted
-    resets.value = resets.value & ~wanted
-    until_set at(RESETS_BASE, RESETS_RESET_DONE_OFFSET), wanted
+    restart RESETS_RESET_IO_BANK0_BITS | RESETS_RESET_PADS_BANK0_BITS | RESETS_RESET_TIMER0_BITS | RESETS_RESET_UART0_BITS
 
     # The timer counts microseconds: one for every 12 turns of the crystal.
     at(TICKS_BASE, TICKS_TIMER0_CYCLES_OFFSET).value = 12_u32
     at(TICKS_BASE, TICKS_TIMER0_CTRL_OFFSET).value = TICKS_TIMER0_CTRL_ENABLE_BITS
+  end
+
+  # Puts parts of the chip back to how they start, and waits until they are up.
+  def self.restart(parts : UInt32) : Nil
+    resets = at(RESETS_BASE, RESETS_RESET_OFFSET)
+    resets.value = resets.value | parts
+    resets.value = resets.value & ~parts
+    until_set at(RESETS_BASE, RESETS_RESET_DONE_OFFSET), parts
+  end
+
+  # A multiplier of the crystal: 12 MHz times *times*, over *first*, over *second*.
+  def self.multiply(base : UInt64, reset : UInt32, times : UInt32, first : UInt32, second : UInt32) : Nil
+    restart reset
+    at(base, PLL_CS_OFFSET).value = 1_u32
+    at(base, PLL_FBDIV_INT_OFFSET).value = times
+    power = at(base, PLL_PWR_OFFSET)
+    power.value = power.value & ~(PLL_PWR_PD_BITS | PLL_PWR_VCOPD_BITS)
+    until_set at(base, PLL_CS_OFFSET), PLL_CS_LOCK_BITS
+    at(base, PLL_PRIM_OFFSET).value = (first << 16) | (second << 12)
+    power.value = power.value & ~PLL_PWR_POSTDIVPD_BITS
   end
 
   def self.until_set(register : Register, bits : UInt32) : Nil
@@ -216,7 +255,7 @@ end
 struct Serial
   # 115200 bits a second, 8 data bits, no parity, 1 stop bit.
   def self.start : Nil
-    # What the clock is divided by, in 64ths, rounded: 12000000 * 4 / 115200.
+    # What the clock is divided by, in 64ths, rounded: CLOCK * 4 / 115200.
     divider = (RP2350::CLOCK &* 4_u32 &+ 57600_u32) // 115200_u32
     at(RP2350::UART_UARTIBRD_OFFSET).value = divider >> 6
     at(RP2350::UART_UARTFBRD_OFFSET).value = divider & 63_u32

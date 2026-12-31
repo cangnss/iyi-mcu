@@ -1,0 +1,14 @@
+# A text may hold any byte, a zero and more than 127 too.
+def show(text : String) : Nil
+  text.each_byte do |byte|
+    print byte.to_i32
+    print " "
+  end
+  puts text.bytesize
+end
+
+show "\x00\x01\x7f\x80\xef\xff"
+show "a\x00b"
+
+# => 0 1 127 128 239 255 6
+# => 97 0 98 3

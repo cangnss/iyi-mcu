@@ -4,6 +4,7 @@
 #   ./mcu setup                        gets iyi's compiler and builds the bridge (once)
 #   ./mcu run PROGRAM.iyi [BOARD]      builds the program and runs it, on a real board too
 #   ./mcu build PROGRAM.iyi [BOARD]    builds it and says how much room it takes
+#   ./mcu listen                       shows what the board on USB writes
 #   ./mcu test                         runs every test on every board
 #   ./mcu doctor                       says which tools are missing
 #   ./mcu boards                       lists the boards
@@ -135,10 +136,25 @@ find_drive() {
   return 1
 }
 
+# The serial port a running iyi program gives the computer, if there is one.
+# MCU_PORT names it on a system that calls it something else.
+find_port() {
+  for port in "${MCU_PORT:-/dev/cu.usbmodemiyi1}" /dev/cu.usbmodemiyi* /dev/serial/by-id/usb-iyi_*; do
+    [ -e "$port" ] && { printf '%s\n' "$port"; return 0; }
+  done
+  return 1
+}
+
 # Copies the program to a board on USB. It starts by itself when it is there.
 upload() {
   if ! place=$(find_drive); then
-    echo "Hold the BOOTSEL button of the board while you plug it in. Waiting for it, two minutes at most."
+    if port=$(find_port); then
+      # 1200 bits a second is the sign to come back as a drive.
+      echo "Asking the board to take a new program."
+      stty 1200 <"$port" 2>/dev/null || true
+      sleep 2
+    fi
+    find_drive >/dev/null || echo "Hold the BOOTSEL button of the board while you plug it in. Waiting for it, two minutes at most."
     tries=0
     until place=$(find_drive); do
       tries=$((tries + 1)); [ $tries -lt 120 ] || die "no board came. The program is here: $out/program.uf2"
@@ -154,6 +170,21 @@ upload() {
     sleep 1
   done
   echo "The program is on the board and running."
+}
+
+# Shows what the board writes until Ctrl-C, or until it is unplugged.
+listen() {
+  tries=0
+  until port=$(find_port); do
+    tries=$((tries + 1)); [ $tries -lt 15 ] || die "no board with an iyi program on USB"
+    sleep 1
+  done
+  echo "Listening to $port. Ctrl-C ends it; the program goes on."
+  # The port stays open from here on, so that its settings do too. As it comes,
+  # and nothing sent back.
+  exec 3<>"$port"
+  stty raw -echo <&3
+  cat <&3 || true
 }
 
 # Runs what was built, for ten seconds at most: a program for a chip may never end.
@@ -183,12 +214,13 @@ case "$command" in
   setup) setup ;;
   doctor) doctor ;;
   boards) boards ;;
+  listen) listen ;;
   build) [ $# -ge 1 ] || die "which program?"; build "$1" "${2:-$default_board}"; sizes ;;
   run)
     [ $# -ge 1 ] || die "which program?"
     build "$1" "${2:-$default_board}"
     sizes
-    [ -n "$emulator" ] || { upload; exit; }
+    [ -n "$emulator" ] || { upload; listen; exit; }
     emulate || { code=$?; [ $code != 143 ] || echo "mcu: stopped after ${MCU_SECONDS:-10} seconds"; exit $code; } ;;
   test) . "$root/test/run.sh" ;;
   *) sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

@@ -46,6 +46,7 @@ On Debian or Ubuntu the first line is `sudo apt install clang lld llvm qemu-syst
 |---|---|
 | `./mcu run PROGRAM.iyi [BOARD]` | builds the program and runs it |
 | `./mcu build PROGRAM.iyi [BOARD]` | builds it and says how much room it takes |
+| `./mcu listen` | shows what the board on USB writes |
 | `./mcu test` | runs every test on every board |
 | `./mcu doctor` | says which tools are missing |
 | `./mcu boards` | lists the boards |
@@ -72,7 +73,9 @@ end
 ./mcu run examples/blink.iyi pico2
 ```
 
-Hold the board's BOOTSEL button while you plug in the USB cable. The program is copied, and starts by itself.
+The first time, hold the board's BOOTSEL button while you plug in the USB cable. The program is copied, starts by itself, and what it writes with `puts` appears in the terminal. From then on the button is not needed: `./mcu run` asks the running program to make way.
+
+`./mcu listen` shows what a program that is already on the board writes. Before anyone listens, the last kilobyte is kept.
 
 | In a program | What it does |
 |---|---|
@@ -80,9 +83,10 @@ Hold the board's BOOTSEL button while you plug in the USB cable. The program is 
 | `Pin.input(15)` | a pin for a button between it and GND: `pressed?` |
 | `wait 500` | waits 500 milliseconds |
 | `microseconds` | the time since the start; begins again at 0 every 71 minutes |
-| `puts` | writes to the serial port on GP0, 115200 bits a second. USB does not carry it yet |
+| `puts` | writes to the computer over USB, and to the serial port on GP0, 115200 bits a second |
+| `Usb.read?` | the next byte the computer sent, or `nil` |
 
-A program that panics makes the light blink fast. The processor runs at 12 MHz for now, of the 150 it can.
+A program that panics makes the light blink fast.
 
 ## How it works
 
@@ -99,7 +103,7 @@ The bridge has one rule: what it does not know, it refuses by name. A program th
 | `bridge/` | iyi's compiler as a library, and the part that writes LLVM's text |
 | `core/` | what every program has: `puts`, `times`, floats, registers, panics, start-up |
 | `arch/` | what belongs to a processor: ARM, RISC-V |
-| `chips/` | what belongs to a chip: clocks, pins, time |
+| `chips/` | what belongs to a chip: clocks, pins, time, USB |
 | `boards/` | what belongs to a board: its memory, its light |
 | `docs/embedded/` | the study this work started from |
 
@@ -115,7 +119,8 @@ It costs room and time: a program that uses floats is about 5 KB larger, and eac
 
 ## What it cannot do yet
 
-- Say that it works on a real board. The addresses of the Pico 2 were compared with Raspberry Pi's own headers (`test/oracle/rp2350.sh`); the board itself has not been there.
+- Say that it works on a real board. The addresses of the Pico 2 were compared with Raspberry Pi's own headers (`test/oracle/rp2350.sh`), and its programs ran in an emulator that someone else wrote ([rp2350sim](https://github.com/akhenakh/rp2350sim)); the board itself has not been there.
+- Be sold as a USB product: the numbers it gives itself are [pid.codes'](https://pid.codes/1209/0001/) for trying things out.
 - Read sensors: I2C, SPI, analog inputs and PWM are missing.
 - Make objects: `.new` of a class, `Array`, `Hash`, and strings with `#{}` need memory to be made in. They are refused.
 - Roots, sines and the rest of `std/math`. The four operations, comparing and rounding work.

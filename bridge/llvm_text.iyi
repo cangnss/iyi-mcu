@@ -104,14 +104,18 @@ class LlvmWriter
 
   # ---- names and types ----
 
-  # LLVM's string: every byte that is not plain text is `\HH`.
+  # A name in LLVM's quotes: every byte that is not plain text is `\HH`.
   def quote(text : String) : String
     String.build do |io|
       io << '"'
       i = 0
       while i < text.bytesize
         b = text.byte_at(i)
-        if b < 32_u8 || b >= 127_u8 || b == 34_u8 || b == 92_u8
+        if b == 0_u8
+          # LLVM takes no name with a zero in it, and iyi names a text after what
+          # it says. Texts themselves are not written here.
+          io << "\\5C0"
+        elsif b < 32_u8 || b >= 127_u8 || b == 34_u8 || b == 92_u8
           io << "\\" << hex(b.to_i64, 2)
         else
           io << b.to_i32.unsafe_chr
@@ -267,6 +271,9 @@ class LlvmWriter
     words << "nounwind" unless f.declaration?
     # Or LLVM turns the loop in memcpy into a call of memcpy.
     words << "\"no-builtins\"" if ["memcpy", "memmove", "memset", "memcmp"].includes?(f.name)
+    # A naked function is its assembly and nothing around it. LLVM would copy that
+    # into whoever calls it, return and all.
+    words << "noinline" if f.attrs.any? { |a| a.name == "naked" }
     f.attrs.each do |a|
       if word = function_attr(a)
         words << word unless words.includes?(word)

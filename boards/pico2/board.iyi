@@ -4,6 +4,7 @@ require "../../arch/arm/arm"
 require "../../arch/arm/helpers"
 require "../../arch/arm/stack_limit"
 require "../../chips/rp2350/rp2350"
+require "../../chips/rp2350/usb"
 
 # The green light on the board.
 LED = 25
@@ -15,10 +16,12 @@ struct Board
     guard_stack
     RP2350.start
     Serial.start
+    Usb.start
   end
 
-  # The serial port on GP0. With nothing connected the words go nowhere.
+  # To the computer over USB, and to the serial port on GP0.
   def self.write(byte : UInt8) : Nil
+    Usb.write(byte)
     Serial.write(byte)
   end
 
@@ -38,8 +41,16 @@ end
 
 fun program_failed : NoReturn
   light = Pin.output(LED)
+  # The panic may have come where interrupts do not: USB is served from here.
+  without_interrupts do
+    while true
+      light.toggle
+      start = microseconds
+      while microseconds &- start < 60000_u32
+        Usb.work
+      end
+    end
+  end
   while true
-    light.toggle
-    wait 60
   end
 end
