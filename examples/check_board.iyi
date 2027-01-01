@@ -1,0 +1,105 @@
+# The Pico 2 tries itself, with nothing connected to it: the first thing to run on
+# a new board. Each line says ok, or LOOK and what it found.
+# only: pico2
+struct Check
+  @@wrong : Int32 = 0
+
+  # Whether a number is where it should be.
+  def self.is(what : String, number : Int32, least : Int32, most : Int32, unit : String) : Nil
+    fine = number >= least && number <= most
+    @@wrong = @@wrong + 1 unless fine
+    print fine ? "ok    " : "LOOK  "
+    print what
+    print ": "
+    print number
+    print unit
+    unless fine
+      print ", and it should be "
+      print least
+      print " to "
+      print most
+    end
+    puts ""
+  end
+
+  def self.wrong : Int32
+    @@wrong
+  end
+
+  # Turns of the processor in a hundredth of a second, by the processor's own
+  # counter: the two clocks agree only when both are set right.
+  def self.speed : Int32
+    Register.new(0xE000E014_u64).value = 0x00ffffff_u32
+    Register.new(0xE000E018_u64).value = 0_u32
+    Register.new(0xE000E010_u64).value = 5_u32
+    start = microseconds
+    before = Register.new(0xE000E018_u64).value
+    while microseconds &- start < 10000_u32
+    end
+    after = Register.new(0xE000E018_u64).value
+    Register.new(0xE000E010_u64).value = 0_u32
+    ((((before &- after) & 0x00ffffff_u32) &+ 5000_u32) // 10000_u32).unsafe_to_i32
+  end
+
+  # How much of the time a pin is high, in percent, over a fiftieth of a second.
+  def self.share(pin : Int32) : Int32
+    high = 0
+    looks = 0
+    bit = Pin.bit_of(pin)
+    start = microseconds
+    while microseconds &- start < 20000_u32
+      high = high + 1 if (RP2350.at(RP2350::SIO_BASE, RP2350::SIO_GPIO_IN_OFFSET).value & bit) != 0_u32
+      looks = looks + 1
+    end
+    (high * 100 + looks // 2) // looks
+  end
+end
+
+# Time for the computer to open the port.
+wait 2000
+puts "the Pico 2 tries itself"
+
+id = Register.new(0x40000000_u64).value
+Check.is "the chip's kind", ((id >> 12) & 0xffff_u32).unsafe_to_i32, 4, 4, ""
+print "      its version: "
+puts id >> 28
+Check.is "the processor", Check.speed, 149, 151, " MHz"
+Check.is "the chip's warmth", chip_temperature.round.to_i, 5, 60, " degrees"
+
+# A pin sees what it does itself.
+pin = Pin.output(15)
+pin.on
+wait 1
+Check.is "GP15 on", Check.share(15), 100, 100, " percent"
+pin.off
+wait 1
+Check.is "GP15 off", Check.share(15), 0, 0, " percent"
+Pin.input 15
+wait 1
+Check.is "GP15 as a button nobody presses", Check.share(15), 100, 100, " percent"
+dimmed = Pin.pwm(15, 10000)
+dimmed.percent = 30
+wait 1
+Check.is "GP15 with PWM at 30", Check.share(15), 28, 32, " percent"
+
+print "I2C on GP4 and GP5:"
+found = 0
+112.times do |i|
+  next if I2C.read(0x08 + i, 0).nil?
+  print " "
+  print 0x08 + i
+  found = found + 1
+end
+puts found == 0 ? " nobody, which is right with nothing connected" : " answered"
+
+if Check.wrong == 0
+  puts "everything is as it should be. The light blinks now, twice a second"
+else
+  print Check.wrong
+  puts " to look at"
+end
+led = Pin.output(LED)
+while true
+  led.toggle
+  wait 250
+end

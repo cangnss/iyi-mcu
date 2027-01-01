@@ -87,6 +87,8 @@ end
 
 The first time, hold the board's BOOTSEL button while you plug in the USB cable. The program is copied, starts by itself, and what it writes with `puts` appears in the terminal. From then on the button is not needed: `./mcu run` asks the running program to make way.
 
+A new board? [The day the board comes](docs/first-day.md) has the order in which to try it.
+
 `./mcu listen` shows what a program that is already on the board writes. Before anyone listens, the last kilobyte is kept.
 
 | In a program | What it does |

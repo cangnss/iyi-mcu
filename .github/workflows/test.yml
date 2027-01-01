@@ -1,0 +1,73 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, llvm: "18" }
+          - { os: ubuntu-24.04, llvm: "20" }
+          - { os: macos-latest, llvm: brew }
+    name: ${{ matrix.os }}, LLVM ${{ matrix.llvm }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-${{ matrix.llvm }} lld-${{ matrix.llvm }} llvm-${{ matrix.llvm }} qemu-system-arm qemu-system-misc
+          # This version and no other, under the names without a number.
+          mkdir -p "$RUNNER_TEMP/llvm"
+          for tool in clang ld.lld llvm-size llvm-objcopy; do
+            ln -s "/usr/bin/$tool-${{ matrix.llvm }}" "$RUNNER_TEMP/llvm/$tool"
+          done
+          echo "$RUNNER_TEMP/llvm" >> "$GITHUB_PATH"
+      - name: Tools on a Mac
+        if: runner.os == 'macOS'
+        run: brew install llvm lld qemu
+      # The bridge takes long to build, and changes only when bridge/ does.
+      - uses: actions/cache@v4
+        id: bridge
+        with:
+          path: |
+            .build/bridge
+            .build/bridge.of
+            .build/compiler/src
+          key: bridge-${{ matrix.os }}-${{ hashFiles('bridge/*', 'mcu') }}
+      - if: steps.bridge.outputs.cache-hit != 'true'
+        run: ./mcu setup
+      - run: ./mcu doctor
+      - run: ./mcu test
+
+  # The package for computers, iyi-modbus, asks the emulated boards.
+  modbus:
+    runs-on: ubuntu-24.04
+    needs: test
+    timeout-minutes: 45
+    env:
+      IYI_VERSION: 0.22.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm qemu-system-arm qemu-system-misc
+          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        id: bridge
+        with:
+          path: |
+            .build/bridge
+            .build/bridge.of
+            .build/compiler/src
+          key: bridge-ubuntu-24.04-${{ hashFiles('bridge/*', 'mcu') }}
+      - if: steps.bridge.outputs.cache-hit != 'true'
+        run: ./mcu setup
+      - run: iyi fmt --check arch boards bridge chips core examples parts test
+      - run: sh test/interop/modbus.sh

@@ -87,6 +87,8 @@ end
 
 İlk seferde USB kablosunu takarken kartın BOOTSEL düğmesini basılı tut. Program karta kopyalanır, kendiliğinden başlar ve `puts` ile yazdıkları terminalde görünür. Sonraki yüklemelerde düğme gerekmez: `./mcu run`, çalışan programdan yerini bırakmasını ister.
 
+Kartın yeni mi geldi? [Kartın geldiği gün](docs/first-day.tr.md) deneme sırasını anlatıyor.
+
 `./mcu listen`, kartta zaten bulunan programın yazdıklarını gösterir. Dinleyen yokken son bir kilobayt saklanır.
 
 | Programda | Ne yapar? |
