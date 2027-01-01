@@ -59,6 +59,7 @@ Sonuncusu Ctrl-C'ye basana kadar sürer.
 | Ayar | Ne yapar? |
 |---|---|
 | `MCU_SECONDS=30` | Programın emülatörde en fazla kaç saniye çalışacağı: yazılmazsa 10, 0 ise sınırsız |
+| `MCU_LINE=DOSYA` | Emülatörün seri hattı ekrana yazılmaz, kartın USB portu gibi başka bir programa açık kalır. Hattın adı, program çalıştığı sürece `DOSYA`'da durur. Hat açılmadan önce yazılanlar kaybolur |
 | `MCU_OUT=KLASÖR` | Derlenenlerin yeri, `KLASÖR/KART/PROGRAM/` biçiminde: yazılmazsa `.build` |
 
 `./mcu`'yu çağıran bir program yazıyorsan: SIGTERM ya da SIGINT ile durdurulduğunda emülatör de kapanır, SIGKILL ile kapanmaz. `./mcu find`, program bekleyen kart için `pico2 drive YER`, iyi programı çalıştıran kart için `pico2 running PORT` yazar. Kart yoksa 1 koduyla biter.

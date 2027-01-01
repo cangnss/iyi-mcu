@@ -12,6 +12,8 @@
 #   ./mcu boards                       lists the boards
 #
 # MCU_SECONDS=30   how long a program may run in the emulator: 10 when not said, 0 for no end
+# MCU_LINE=FILE    the emulator's serial line is not shown but left open for another
+#                  program, as a board's USB port is; its name is in FILE while it runs
 # MCU_OUT=FOLDER   where what is built goes, as FOLDER/BOARD/PROGRAM/: .build when not said
 set -eu
 
@@ -233,14 +235,34 @@ emulate() {
   case $seconds in ''|*[!0-9]*) die "MCU_SECONDS is a whole number of seconds, or 0 for no end: $seconds" ;; esac
   # QEMU ends well when it is stopped from outside, so the file says it was.
   rm -f "$out/stopped"
-  "$machine" "$@" -nographic -monitor none -serial stdio -kernel "$out/program.elf" </dev/null 2>"$out/emulator.txt" &
-  running=$!
+  if [ -n "${MCU_LINE:-}" ]; then
+    rm -f "$MCU_LINE"
+    (: >"$MCU_LINE.new") 2>/dev/null || die "MCU_LINE cannot be written: $MCU_LINE"
+    # The name is good for as long as the program runs, however that ends.
+    trap 'rm -f "$MCU_LINE" "$MCU_LINE.new"' EXIT
+    "$machine" "$@" -display none -monitor none -serial pty -kernel "$out/program.elf" </dev/null >"$out/line.txt" 2>"$out/emulator.txt" &
+    running=$!
+    # QEMU says "char device redirected to /dev/ttys004 (label serial0)".
+    (
+      tries=0
+      while kill -0 $running 2>/dev/null; do
+        line=$(cat "$out/line.txt" "$out/emulator.txt" | sed -n 's/^char device redirected to \([^ ]*\) .*/\1/p')
+        [ -z "$line" ] || { printf '%s\n' "$line" >"$MCU_LINE.new"; mv "$MCU_LINE.new" "$MCU_LINE"; exit 0; }
+        tries=$((tries + 1)); [ $tries -lt 100 ] || { echo "mcu: the emulator did not say where its serial line is" >&2; kill $running; exit 1; }
+        sleep 0.1
+      done
+    ) >/dev/null &
+  else
+    "$machine" "$@" -nographic -monitor none -serial stdio -kernel "$out/program.elf" </dev/null 2>"$out/emulator.txt" &
+    running=$!
+  fi
   # Looks every second, so that nothing is left behind when the program is through.
   [ "$seconds" = 0 ] || (
     while [ "$seconds" -gt 0 ]; do sleep 1; kill -0 $running 2>/dev/null || exit 0; seconds=$((seconds - 1)); done
     : >"$out/stopped"; kill $running 2>/dev/null
   ) >/dev/null 2>&1 &
   code=0; attend $running || code=$?
+  [ -z "${MCU_LINE:-}" ] || { rm -f "$MCU_LINE" "$MCU_LINE.new"; trap - EXIT; }
   [ ! -f "$out/stopped" ] || code=143
   return $code
 }

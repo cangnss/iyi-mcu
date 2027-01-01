@@ -59,6 +59,7 @@ The last one goes on until Ctrl-C.
 | Setting | What it does |
 |---|---|
 | `MCU_SECONDS=30` | how long a program may run in the emulator: 10 when not said, 0 for no end |
+| `MCU_LINE=FILE` | the emulator's serial line is not shown but left open for another program, as a board's USB port is. Its name is in `FILE` while the program runs. What the program writes before somebody opens the line is lost |
 | `MCU_OUT=FOLDER` | where what is built goes, as `FOLDER/BOARD/PROGRAM/`: `.build` when not said |
 
 For a program that calls `./mcu`: stopping it with SIGTERM or SIGINT stops the emulator too. SIGKILL does not. `./mcu find` writes `pico2 drive PLACE` for a board that waits for a program and `pico2 running PORT` for one that runs a program of iyi, and ends with 1 when there is none.
