@@ -1,0 +1,84 @@
+# A Modbus device's answers. A question is written in hex without its check, and
+# so is the answer. test/interop/modbus.sh tries the line, with a package for
+# computers on the other end.
+def ask(question : String) : Nil
+  size = 0
+  high = 0_u8
+  question.each_byte do |letter|
+    half = letter < 58_u8 ? letter - 48_u8 : letter - 87_u8
+    Modbus.put size // 2, (high << 4) | half
+    high = half
+    size += 1
+  end
+  got = Modbus.answer(size // 2)
+  (got - 2).times do |i|
+    byte = Modbus.at(i).to_i32
+    show byte // 16
+    show byte % 16
+  end
+  write 45_u8 if got == 0
+  write 10_u8
+end
+
+def show(half : Int32) : Nil
+  write((half < 10 ? 48 + half : 87 + half).to_u8)
+end
+
+# `puts` keeps off the line once Modbus has it. The message's last place is free.
+def write(byte : UInt8) : Nil
+  Modbus.put 255, byte
+  Board.send Modbus.message + 255_i64, 1
+end
+
+# The check every table of checks gives for "123456789".
+"123456789".bytesize.times { |i| Modbus.put i, (49 + i).to_u8 }
+puts Modbus.check(9) == 0x4b37_u32
+
+Modbus.start 1
+Modbus.set_input 0, 235
+Modbus.set_input 63, -1
+Modbus.set_holding 0, 7
+Modbus.set_discrete 9, true
+
+ask "010400000001"           # a number
+ask "0104003f0001"           # the last one
+ask "0104003f0002"           # one past it
+ask "010400000000"           # none at all
+ask "01020000000a"           # ten yes or no
+ask "010600010102"           # writes one
+ask "010300000002"           # and both are there
+ask "01100002000204aabbccdd" # writes two
+ask "010300020002"
+ask "01100002000203aabbcc" # as many bytes as it says?
+ask "01050003ff00"         # a coil on
+ask "010100000008"
+ask "010500030001"       # neither on nor off
+ask "010f0004000a02ff03" # ten coils
+ask "010100000010"
+ask "0103ffff0002" # the highest address there is
+ask "012b0e0100"   # a function it has not
+ask "020400000001" # another device
+ask "000600050063" # for all: done, and no answer
+ask "010300050001"
+
+# => true
+# => 01040200eb
+# => 010402ffff
+# => 018402
+# => 018403
+# => 0102020002
+# => 010600010102
+# => 01030400070102
+# => 011000020002
+# => 010304aabbccdd
+# => 019003
+# => 01050003ff00
+# => 01010108
+# => 018503
+# => 010f0004000a
+# => 010102f83f
+# => 018302
+# => 01ab01
+# => -
+# => -
+# => 0103020063

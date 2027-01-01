@@ -1,0 +1,13 @@
+# The device of test/interop/modbus.sh: some numbers to read, and two that follow
+# what the computer writes.
+Modbus.start 7
+Modbus.set_input 0, 235
+Modbus.set_input 1, -5
+Modbus.set_discrete 3, true
+puts "words that must not reach the line"
+
+while true
+  Modbus.set_input 2, (Modbus.holding(0) * 2) % 65536
+  Modbus.set_discrete 0, Modbus.coil?(0)
+  Modbus.serve 1
+end

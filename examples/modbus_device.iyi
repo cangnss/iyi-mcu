@@ -1,0 +1,23 @@
+# A Modbus device on USB. Put it on the board with `./mcu upload`, then ask it from
+# the computer: see "A Modbus device" in the README.
+#
+#   coil 0              the light
+#   input register 0    the chip's temperature, in tenths of a degree
+#   input register 1    seconds since the start
+# only: pico2
+led = Pin.output(LED)
+seconds = 0
+begun = microseconds
+Modbus.start 1
+Modbus.set_input 0, (chip_temperature * 10.0).round.to_i
+
+while true
+  if microseconds &- begun >= 1000000_u32
+    begun = begun &+ 1000000_u32
+    seconds = seconds + 1
+    Modbus.set_input 0, (chip_temperature * 10.0).round.to_i
+    Modbus.set_input 1, seconds % 65536
+  end
+  led.set Modbus.coil?(0)
+  Modbus.serve 10
+end

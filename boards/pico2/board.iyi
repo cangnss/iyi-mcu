@@ -1,15 +1,20 @@
 # The Raspberry Pi Pico 2, on its ARM cores.
+@[Unsafe("the bytes of a protocol, where it keeps them")]
 require "../../core/core"
 require "../../arch/arm/arm"
 require "../../arch/arm/helpers"
 require "../../arch/arm/stack_limit"
 require "../../chips/rp2350/rp2350"
 require "../../chips/rp2350/usb"
+require "../../chips/rp2350/temperature"
+require "../../parts/modbus"
 
 # The green light on the board.
 LED = 25
 
 struct Board
+  @@words : Bool = true
+
   CLOCK = RP2350::CLOCK
 
   def self.start : Nil
@@ -21,8 +26,23 @@ struct Board
 
   # To the computer over USB, and to the serial port on GP0.
   def self.write(byte : UInt8) : Nil
-    Usb.write(byte)
+    Usb.write(byte) if @@words
     Serial.write(byte)
+  end
+
+  # USB carries a protocol's bytes from now on: words go to GP0 only.
+  def self.start_bytes : Nil
+    @@words = false
+    Usb.drop_unsent
+  end
+
+  # The next byte the computer sent over USB, or nil.
+  def self.read? : UInt8?
+    Usb.read?
+  end
+
+  def self.send(bytes : UInt8*, count : Int32) : Nil
+    Usb.send(bytes, count)
   end
 
   # A chip cannot leave a program. One that is through sleeps, and its pins stay

@@ -4,6 +4,7 @@
 #   ./mcu setup                        gets iyi's compiler and builds the bridge (once)
 #   ./mcu run PROGRAM.iyi [BOARD]      builds the program and runs it, on a real board too
 #   ./mcu build PROGRAM.iyi [BOARD]    builds it and says how much room it takes
+#   ./mcu upload PROGRAM.iyi [BOARD]   puts it on a real board and leaves the USB port free
 #   ./mcu listen                       shows what the board on USB writes
 #   ./mcu test                         runs every test on every board
 #   ./mcu doctor                       says which tools are missing
@@ -214,6 +215,12 @@ case "$command" in
   setup) setup ;;
   doctor) doctor ;;
   boards) boards ;;
+  upload)
+    [ $# -ge 1 ] || die "which program?"
+    build "$1" "${2:-pico2}"
+    sizes
+    [ -n "$drive" ] || die "$board is not a board to put programs on"
+    upload ;;
   listen) listen ;;
   build) [ $# -ge 1 ] || die "which program?"; build "$1" "${2:-$default_board}"; sizes ;;
   run)

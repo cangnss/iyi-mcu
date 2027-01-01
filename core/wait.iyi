@@ -1,0 +1,8 @@
+# Waits this many milliseconds. Every board says what `microseconds` is.
+def wait(milliseconds : Int32) : Nil
+  milliseconds.times do
+    start = microseconds
+    while microseconds &- start < 1000_u32
+    end
+  end
+end

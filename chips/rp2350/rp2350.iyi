@@ -160,15 +160,6 @@ def microseconds : UInt32
   RP2350.at(RP2350::TIMER0_BASE, RP2350::TIMER_TIMERAWL_OFFSET).value
 end
 
-# Waits this many milliseconds.
-def wait(milliseconds : Int32) : Nil
-  milliseconds.times do
-    start = microseconds
-    while microseconds &- start < 1000_u32
-    end
-  end
-end
-
 # ---- pins ----
 
 # A pin the program switches. *on* is 3.3 volts.

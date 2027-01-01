@@ -158,6 +158,22 @@ struct Usb
   # ---- for the program ----
 
   def self.write(byte : UInt8) : Nil
+    put byte
+    without_interrupts { send_more }
+  end
+
+  # All of it at once, so that a message goes in as few packets as it can.
+  def self.send(bytes : UInt8*, count : Int32) : Nil
+    count.times { |i| put((bytes + i.to_i64).value) }
+    without_interrupts { send_more }
+  end
+
+  # Forgets what was written and has not gone yet.
+  def self.drop_unsent : Nil
+    without_interrupts { cell(pointerof(@@out_tail)).value = cell(pointerof(@@out_head)).value }
+  end
+
+  def self.put(byte : UInt8) : Nil
     make_room
     without_interrupts do
       head = cell(pointerof(@@out_head)).value
@@ -167,7 +183,6 @@ struct Usb
       tail.value = (tail.value &+ 1_u32) & (OUT_ROOM &- 1_u32) if following == tail.value
       ByteRegister.new(pointerof(@@out_bytes).address &+ head.to_u64).value = byte
       cell(pointerof(@@out_head)).value = following
-      send_more
     end
   end
 

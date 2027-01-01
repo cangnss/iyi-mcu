@@ -1,0 +1,48 @@
+# The thermometer inside the RP2350. It shows the chip's own warmth, some degrees
+# above the room's, and is off by a few more: good for seeing a change.
+struct ChipThermometer
+  ADC_BASE                   = 0x400a0000_u64
+  ADC_CS_OFFSET              =       0x00_u64
+  ADC_RESULT_OFFSET          =       0x04_u64
+  CLOCKS_CLK_ADC_CTRL_OFFSET =       0x6c_u64
+
+  RESETS_RESET_ADC_BITS           = 0x00000001_u32
+  CLOCKS_CLK_ADC_CTRL_ENABLE_BITS = 0x00000800_u32
+  ADC_CS_EN_BITS                  = 0x00000001_u32
+  ADC_CS_TS_EN_BITS               = 0x00000002_u32
+  ADC_CS_START_ONCE_BITS          = 0x00000004_u32
+  ADC_CS_READY_BITS               = 0x00000100_u32
+
+  # Of the five things the Pico 2's chip can measure, the last. It is the place
+  # where the register's four bits for the choice begin.
+  INPUT = 4_u32 << 12
+
+  @@on : Bool = false
+
+  # 0 to 4095, for 0 to 3.3 volts.
+  def self.measure : UInt32
+    settings = RP2350.at(ADC_BASE, ADC_CS_OFFSET)
+    unless @@on
+      # It runs on USB's 48 MHz.
+      RP2350.at(RP2350::CLOCKS_BASE, CLOCKS_CLK_ADC_CTRL_OFFSET).value = CLOCKS_CLK_ADC_CTRL_ENABLE_BITS
+      RP2350.restart RESETS_RESET_ADC_BITS
+      settings.value = ADC_CS_EN_BITS | ADC_CS_TS_EN_BITS | INPUT
+      RP2350.until_set settings, ADC_CS_READY_BITS
+      # The sensor itself takes a moment to settle.
+      wait 1
+      @@on = true
+    end
+    settings.value = ADC_CS_EN_BITS | ADC_CS_TS_EN_BITS | INPUT | ADC_CS_START_ONCE_BITS
+    RP2350.until_set settings, ADC_CS_READY_BITS
+    RP2350.at(ADC_BASE, ADC_RESULT_OFFSET).value
+  end
+end
+
+# Degrees Celsius, by the formula of the chip's data sheet: 0.706 volts at 27, and
+# 1.721 millivolts less for each degree more.
+def chip_temperature : Float64
+  sum = 0_u32
+  16.times { sum = sum + ChipThermometer.measure }
+  volts = sum.to_f64 * 3.3 / 65536.0
+  27.0 - (volts - 0.706) / 0.001721
+end

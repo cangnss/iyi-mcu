@@ -46,6 +46,7 @@ Debian ya da Ubuntu'da ilk satır şu: `sudo apt install clang lld llvm qemu-sys
 |---|---|
 | `./mcu run PROGRAM.iyi [KART]` | Programı derler ve çalıştırır |
 | `./mcu build PROGRAM.iyi [KART]` | Derler, ne kadar yer kapladığını söyler |
+| `./mcu upload PROGRAM.iyi [KART]` | Programı gerçek karta koyar, USB portunu başka programlara bırakır |
 | `./mcu listen` | USB'deki kartın yazdıklarını gösterir |
 | `./mcu test` | Bütün testleri bütün kartlarda çalıştırır |
 | `./mcu doctor` | Hangi araçların eksik olduğunu söyler |
@@ -84,9 +85,49 @@ end
 | `wait 500` | 500 milisaniye bekler |
 | `microseconds` | Başlangıçtan beri geçen süre; 71 dakikada bir 0'dan başlar |
 | `puts` | USB'den bilgisayara ve GP0'daki seri porta (saniyede 115200 bit) yazar |
+| `chip_temperature` | Çipin sıcaklığı, derece olarak, `Float64`. Kaba bir sayıdır, birkaç derece sapması olağandır |
 | `Usb.read?` | Bilgisayarın gönderdiği sıradaki bayt, yoksa `nil` |
 
 Panik yapan program ışığı hızlı yakıp söndürür.
+
+## Modbus cihazı
+
+Modbus, fabrikada sayaçların, sürücülerin ve PLC'lerin konuştuğu dildir. Yazdığın program böyle bir cihaz olabilir: `Modbus` sayıları tutar ve bilgisayara cevap verir.
+
+```crystal
+led = Pin.output(LED)
+Modbus.start 1
+
+while true
+  Modbus.set_input 0, (chip_temperature * 10.0).round.to_i
+  led.set Modbus.coil?(0)
+  Modbus.serve 10
+end
+```
+
+`examples/modbus_device.iyi` bunun saat eklenmiş hâlidir. Pico 2'ye koy, sonra bilgisayardan [iyi-modbus](https://github.com/cangnss/iyi-modbus) ile sor. Bunun için bilgisayarda [iyi](https://iyi.dev) 0.22 kurulu olmalı:
+
+```bash
+./mcu upload examples/modbus_device.iyi pico2
+cd examples/computer
+iyi run light.iyi -- /dev/cu.usbmodemiyi1
+iyi run light.iyi -- /dev/cu.usbmodemiyi1 on
+```
+
+İlk `iyi run` sıcaklığı ve ışığın durumunu yazar, ikincisi ışığı yakar. Linux'ta port `/dev/ttyACM0` ya da benzeridir.
+
+| Programda | Ne yapar? |
+|---|---|
+| `Modbus.start 1` | Bu cihazın numarası 1 olur ve hat Modbus'a geçer: `puts` artık oraya yazmaz |
+| `Modbus.serve 10` | `wait` yerine kullanılır, 10 milisaniye boyunca cevap verir. Bunu çağırmayan program cevap vermez |
+| `Modbus.set_input 0, 235` | Bilgisayarın okuduğu sayı (input register) |
+| `Modbus.holding(0)`, `set_holding` | İki tarafın da okuyup yazdığı sayı (holding register) |
+| `Modbus.set_discrete 0, true` | Bilgisayarın okuduğu evet/hayır (discrete input) |
+| `Modbus.coil?(0)`, `set_coil` | İki tarafın da okuyup yazdığı evet/hayır (coil) |
+
+Her türden 64 tane var, adresler 0'dan başlar. Modbus RTU olarak 1-6, 15 ve 16 numaralı işlevlere cevap verir. Hatta bağlı olan herkes yazabilir: Modbus'ta parola yoktur.
+
+Pico 2'de hat, USB kablosudur. Fabrikadaki gibi RS-485 hattı henüz yok.
 
 ## Nasıl çalışıyor?
 
@@ -103,7 +144,8 @@ Köprünün tek kuralı var: tanımadığı şeyi adını söyleyerek reddeder. 
 | `bridge/` | Kütüphane olarak iyi'nin derleyicisi ve LLVM metnini yazan bölüm |
 | `core/` | Her programda bulunanlar: `puts`, `times`, ondalıklı sayılar, register'lar, panik, açılış |
 | `arch/` | İşlemciye özel olanlar: ARM, RISC-V |
-| `chips/` | Çipe özel olanlar: saatler, pinler, zaman, USB |
+| `chips/` | Çipe özel olanlar: saatler, pinler, zaman, USB, sıcaklık ölçer |
+| `parts/` | Her kartın kullanabildikleri: Modbus |
 | `boards/` | Karta özel olanlar: belleği, ışığı |
 | `docs/embedded/tr/` | Bu işin başladığı inceleme |
 
@@ -121,7 +163,8 @@ Bedeli yer ve zamandır: Ondalıklı sayı kullanan program yaklaşık 5 KB büy
 
 - Gerçek kartta çalıştığını söylemek. Pico 2'nin adresleri Raspberry Pi'nin kendi dosyalarıyla karşılaştırıldı (`test/oracle/rp2350.sh`), programlar da başkasının yazdığı bir emülatörde çalıştı ([rp2350sim](https://github.com/akhenakh/rp2350sim)). Kartın kendisi henüz denenmedi.
 - USB ürünü olarak satılmak: Kendini tanıttığı numaralar [pid.codes'un](https://pid.codes/1209/0001/) deneme numaraları.
-- Sensör okumak: I2C, SPI, analog giriş ve PWM yok.
+- Sensör okumak: I2C, SPI, analog giriş ve PWM yok. Yalnızca çipin kendi sıcaklığı okunabiliyor.
+- RS-485 üzerinden Modbus konuşmak.
 - Nesne oluşturmak: sınıfların `.new`'u, `Array`, `Hash` ve içinde `#{}` olan metinler bellek ister. Bunlar reddedilir.
 - Karekök, sinüs gibi `std/math` işlemleri. Dört işlem, karşılaştırma ve yuvarlama çalışıyor.
 - C'ye bir yapıyı değer olarak vermek. İşaretçisini ver.

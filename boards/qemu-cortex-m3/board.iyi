@@ -1,11 +1,16 @@
 # The LM3S6965 evaluation board, as QEMU plays it: a Cortex-M3 with 256 KB of
 # flash and 64 KB of memory.
+@[Unsafe("the serial port's bytes, where a protocol keeps them")]
 require "../../core/core"
 require "../../arch/arm/arm"
 require "../../arch/arm/helpers"
 require "../../arch/arm/semihosting"
+require "../../arch/arm/time"
+require "../../parts/modbus"
 
 struct Board
+  @@words : Bool = true
+
   # The emulator has everything running already.
   def self.start : Nil
   end
@@ -13,8 +18,27 @@ struct Board
   CLOCK = 12000000_u32
 
   # The serial port. QEMU shows it as the terminal.
-  def self.write(byte : UInt8) : Nil
+  def self.put(byte : UInt8) : Nil
     Register.new(0x4000C000_u64).value = byte.to_u32
+  end
+
+  def self.write(byte : UInt8) : Nil
+    put byte if @@words
+  end
+
+  # The line carries a protocol's bytes from now on: words would break into it.
+  def self.start_bytes : Nil
+    @@words = false
+  end
+
+  # The next byte that came over the line, or nil.
+  def self.read? : UInt8?
+    return nil if (Register.new(0x4000C018_u64).value & 0x10_u32) != 0_u32
+    Register.new(0x4000C000_u64).value.unsafe_to_u8
+  end
+
+  def self.send(bytes : UInt8*, count : Int32) : Nil
+    count.times { |i| put((bytes + i.to_i64).value) }
   end
 
   def self.stop(well : Bool) : NoReturn

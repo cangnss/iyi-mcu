@@ -9,6 +9,7 @@ require "iyi/object"
 require "./numbers"
 require "./soft_float"
 require "./floats"
+require "./wait"
 import std/int
 
 struct Int32

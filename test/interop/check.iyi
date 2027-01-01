@@ -1,0 +1,74 @@
+# iyi-modbus asks the device of device.iyi. Arguments: the TCP port the
+# emulator's serial line is on, or the path of a real serial port.
+module check
+
+import github.com/cangnss/iyi-modbus/client::{ModbusClient}
+import github.com/cangnss/iyi-modbus/protocol::{Framing, ModbusError}
+import github.com/cangnss/iyi-modbus/serial::{Parity, SerialDialer}
+import github.com/cangnss/iyi-modbus/stream::{TcpDialer}
+import std/int
+
+class Checks
+  getter failed : Int32 = 0
+  getter passed : Int32 = 0
+
+  def is(what : String, got, wanted : String) : Nil
+    said = got.nil? ? "" : got.is_a?(ModbusError) ? "error #{got.message}" : got.to_s
+    # An error is right only where one is wanted.
+    fine = said.includes?(wanted) && (wanted.empty? ? said.empty? : true)
+    if fine
+      @passed += 1
+      puts "  ok      #{what}"
+    else
+      @failed += 1
+      puts "  FAILED  #{what}: #{said}, wanted #{wanted}"
+    end
+  end
+end
+
+def main : Int32
+  where = Program.args[0]? || "5021"
+  port = where.to_i?
+  client = if port
+             ModbusClient.new(TcpDialer.new("127.0.0.1", port), Framing::Rtu, unit_id: 7, timeout_ms: 1500, allow_writes: true)
+           else
+             ModbusClient.new(SerialDialer.new(where, 9600, Parity::None), Framing::Rtu, unit_id: 7, timeout_ms: 1500, allow_writes: true)
+           end
+  c = Checks.new
+  c.is "input registers", client.read_input_registers(0, 2), "[235, 65531]"
+  c.is "one holding register written", client.write_register(0, 21_u16), ""
+  c.is "and read back", client.read_holding_registers(0, 1), "[21]"
+  sleep 30
+  c.is "the program saw it", client.read_input_registers(2, 1), "[42]"
+  c.is "a coil written", client.write_coil(0, true), ""
+  sleep 30
+  c.is "the program saw that too", client.read_discrete_inputs(0, 4), "[true, false, false, true]"
+
+  words = Array(UInt16).new(64) { |i| (i * 1021 % 65536).to_u16 }
+  c.is "all 64 registers in one message", client.write_registers(0, words), ""
+  back = client.read_holding_registers(0, 64)
+  c.is "and back the same", back.is_a?(Array(UInt16)) && back == words, "true"
+  bits = Array(Bool).new(37) { |i| i % 3 == 0 }
+  c.is "37 coils, which is no whole number of bytes", client.write_coils(5, bits), ""
+  seen = client.read_coils(5, 37)
+  c.is "and back the same", seen.is_a?(Array(Bool)) && seen == bits, "true"
+  c.is "the coil before them was left alone", client.read_coils(4, 1), "[false]"
+
+  c.is "an address that is not there", client.read_input_registers(63, 2), "error"
+  c.is "the line goes on after an error", client.read_input_registers(0, 1), "[235]"
+  c.is "another device's number: silence", client.read_input_registers(0, 1, unit: 8), "error"
+  c.is "and on after that", client.read_input_registers(0, 1), "[235]"
+
+  wrong = 0
+  500.times do |i|
+    wrong += 1 if client.write_register(9, i.to_u16).is_a?(ModbusError)
+    got = client.read_holding_registers(9, 1)
+    wrong += 1 unless got.is_a?(Array(UInt16)) && got[0].to_i32 == i
+  end
+  c.is "1000 messages in a row, wrong", wrong, "0"
+  client.close
+  puts "#{c.passed} passed, #{c.failed} failed"
+  c.failed == 0 ? 0 : 1
+end
+
+exit main

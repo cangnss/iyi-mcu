@@ -1,16 +1,39 @@
 # QEMU's "virt" machine with a 32-bit RISC-V core. No such chip is sold: it is
 # here to run programs on the second kind of processor.
+@[Unsafe("the serial port's bytes, where a protocol keeps them")]
 require "../../core/core"
 require "../../arch/riscv/riscv"
 require "../../arch/riscv/helpers"
+require "../../parts/modbus"
 
 struct Board
+  @@words : Bool = true
+
   # The emulator has everything running already.
   def self.start : Nil
   end
 
-  def self.write(byte : UInt8) : Nil
+  def self.put(byte : UInt8) : Nil
     ByteRegister.new(0x10000000_u64).value = byte
+  end
+
+  def self.write(byte : UInt8) : Nil
+    put byte if @@words
+  end
+
+  # The line carries a protocol's bytes from now on: words would break into it.
+  def self.start_bytes : Nil
+    @@words = false
+  end
+
+  # The next byte that came over the line, or nil.
+  def self.read? : UInt8?
+    return nil if (ByteRegister.new(0x10000005_u64).value & 1_u8) == 0_u8
+    ByteRegister.new(0x10000000_u64).value
+  end
+
+  def self.send(bytes : UInt8*, count : Int32) : Nil
+    count.times { |i| put((bytes + i.to_i64).value) }
   end
 
   # The machine's test device ends the emulator.
@@ -19,4 +42,9 @@ struct Board
     while true
     end
   end
+end
+
+# The machine's clock counts tenths of a microsecond.
+def microseconds : UInt32
+  Register.new(0x0200bff8_u64).value // 10_u32
 end

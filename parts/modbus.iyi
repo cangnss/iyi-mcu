@@ -1,0 +1,286 @@
+# A Modbus RTU device: how meters, drives and PLCs talk in a plant. A computer
+# asks for numbers by their addresses, and this answers.
+#
+#   Modbus.start 1                     # this device's number on the line
+#   while true
+#     Modbus.set_input 0, 235          # 23.5 degrees, in tenths
+#     led.set Modbus.coil?(0)          # what the computer wrote
+#     Modbus.serve 10                  # answers for 10 milliseconds
+#   end
+#
+# There are 64 of each kind, from address 0:
+#
+#   input register    a number the computer reads       functions 4
+#   holding register  one it reads and writes                    3, 6, 16
+#   discrete input    a yes or no it reads                       2
+#   coil              one it reads and writes                    1, 5, 15
+#
+# From `start` on the bytes of the line belong to Modbus: `puts` keeps off it.
+@[Unsafe("the tables and the message, kept where they always are: a chip has no heap")]
+struct Modbus
+  SIZE    =  64
+  LONGEST = 256 # bytes of a message
+
+  WRONG_FUNCTION = 1_u8
+  WRONG_ADDRESS  = 2_u8
+  WRONG_VALUE    = 3_u8
+
+  @@unit : UInt8 = 1_u8
+  @@inputs = uninitialized UInt16[64]
+  @@holdings = uninitialized UInt16[64]
+  @@discretes = uninitialized UInt8[64]
+  @@coils = uninitialized UInt8[64]
+  @@message = uninitialized UInt8[256]
+  @@count : Int32 = 0
+  @@last_byte : UInt32 = 0_u32
+
+  # ---- for the program ----
+
+  def self.start(unit : Int32) : Nil
+    panic("a Modbus device has a number from 1 to 247") if unit < 1 || unit > 247
+    @@unit = unit.unsafe_to_u8
+    @@count = 0
+    SIZE.times do |i|
+      (inputs + i.to_i64).value = 0_u16
+      (holdings + i.to_i64).value = 0_u16
+      (discretes + i.to_i64).value = 0_u8
+      (coils + i.to_i64).value = 0_u8
+    end
+    Board.start_bytes
+  end
+
+  # A number below zero goes as the computer's "int16" reads it.
+  def self.set_input(address : Int32, value : Int32) : Nil
+    (inputs + place(address)).value = word(value)
+  end
+
+  def self.holding(address : Int32) : Int32
+    (holdings + place(address)).value.to_i32
+  end
+
+  def self.set_holding(address : Int32, value : Int32) : Nil
+    (holdings + place(address)).value = word(value)
+  end
+
+  def self.set_discrete(address : Int32, on : Bool) : Nil
+    (discretes + place(address)).value = on ? 1_u8 : 0_u8
+  end
+
+  def self.coil?(address : Int32) : Bool
+    (coils + place(address)).value == 1_u8
+  end
+
+  def self.set_coil(address : Int32, on : Bool) : Nil
+    (coils + place(address)).value = on ? 1_u8 : 0_u8
+  end
+
+  # Answers what is asked within this many milliseconds. In the place of `wait`:
+  # a device that does not serve does not answer.
+  def self.serve(milliseconds : Int32) : Nil
+    milliseconds.times do
+      start = microseconds
+      while microseconds &- start < 1000_u32
+        listen
+      end
+    end
+  end
+
+  # ---- the line ----
+
+  # Takes what has come. A message ends where its own numbers say so; one that is
+  # broken is left behind once the line has been quiet for 20 milliseconds.
+  def self.listen : Nil
+    while byte = Board.read?
+      @@last_byte = microseconds
+      # Too long for a message: wait for the quiet.
+      next if @@count == LONGEST
+      (message + @@count.to_i64).value = byte
+      @@count = @@count &+ 1
+      if @@count == length && checked?(@@count)
+        size = answer(@@count &- 2)
+        @@count = 0
+        Board.send(message, size) if size > 0
+      end
+    end
+    @@count = 0 if @@count > 0 && microseconds &- @@last_byte > 20000_u32
+  end
+
+  # How long the message is that has begun, or 0 while that is not known. Of a
+  # function that is not known here the end is where the check is right.
+  def self.length : Int32
+    return 0 if @@count < 2
+    case at(1)
+    when 1_u8, 2_u8, 3_u8, 4_u8, 5_u8, 6_u8 then 8
+    when 15_u8, 16_u8                       then @@count < 7 ? 0 : 9 &+ at(6).to_i32
+    else                                         @@count < 4 ? 0 : @@count
+    end
+  end
+
+  def self.checked?(size : Int32) : Bool
+    check(size &- 2) == (at(size &- 2).to_u32 | (at(size &- 1).to_u32 << 8))
+  end
+
+  # Modbus' check of its messages, CRC-16.
+  def self.check(size : Int32) : UInt32
+    sum = 0xffff_u32
+    size.times do |i|
+      sum = sum ^ at(i).to_u32
+      8.times { sum = (sum & 1_u32) == 1_u32 ? (sum >> 1) ^ 0xa001_u32 : sum >> 1 }
+    end
+    sum
+  end
+
+  # ---- questions and answers ----
+
+  # Does what the message asks and puts the answer in its place. The answer's
+  # size, or 0 where none is due: a message for another device, or for all.
+  def self.answer(size : Int32) : Int32
+    unit = at(0)
+    return 0 if unit != @@unit && unit != 0_u8
+    function = at(1)
+    done = case function
+           when  1_u8 then read_bits(coils, size)
+           when  2_u8 then read_bits(discretes, size)
+           when  3_u8 then read_words(holdings, size)
+           when  4_u8 then read_words(inputs, size)
+           when  5_u8 then write_coil
+           when  6_u8 then write_word
+           when 15_u8 then write_coils
+           when 16_u8 then write_words
+           else            0 &- WRONG_FUNCTION.to_i32
+           end
+    if done < 0
+      put 1, function | 0x80_u8
+      put 2, (0 &- done).unsafe_to_u8
+      done = 3
+    end
+    # Everyone hears a message to 0, and nobody answers it.
+    return 0 if unit == 0_u8
+    sum = check(done)
+    put done, sum.unsafe_to_u8
+    put done &+ 1, (sum >> 8).unsafe_to_u8
+    done &+ 2
+  end
+
+  # Below 0 for what is wrong with the addresses, or else 0.
+  def self.trouble(first : Int32, count : Int32, most : Int32) : Int32
+    return 0 &- WRONG_VALUE.to_i32 if count < 1 || count > most
+    first &+ count > SIZE ? 0 &- WRONG_ADDRESS.to_i32 : 0
+  end
+
+  def self.read_bits(table : UInt8*, size : Int32) : Int32
+    first = word_at(2)
+    count = word_at(4)
+    wrong = trouble(first, count, 2000)
+    return wrong if wrong < 0
+    bytes = (count &+ 7) // 8
+    put 2, bytes.unsafe_to_u8
+    bytes.times do |n|
+      byte = 0_u32
+      8.times do |bit|
+        i = n &* 8 &+ bit
+        byte = byte | (1_u32 << bit) if i < count && (table + (first &+ i).to_i64).value == 1_u8
+      end
+      put 3 &+ n, byte.unsafe_to_u8
+    end
+    3 &+ bytes
+  end
+
+  def self.read_words(table : UInt16*, size : Int32) : Int32
+    first = word_at(2)
+    count = word_at(4)
+    wrong = trouble(first, count, 125)
+    return wrong if wrong < 0
+    put 2, (count &* 2).unsafe_to_u8
+    count.times do |i|
+      value = (table + (first &+ i).to_i64).value.to_i32
+      put 3 &+ i &* 2, (value >> 8).unsafe_to_u8
+      put 4 &+ i &* 2, value.unsafe_to_u8
+    end
+    3 &+ count &* 2
+  end
+
+  # These four answer with what the question began with.
+  def self.write_coil : Int32
+    value = word_at(4)
+    return 0 &- WRONG_VALUE.to_i32 if value != 0 && value != 0xff00
+    wrong = trouble(word_at(2), 1, 1)
+    return wrong if wrong < 0
+    (coils + word_at(2).to_i64).value = value == 0 ? 0_u8 : 1_u8
+    6
+  end
+
+  def self.write_word : Int32
+    wrong = trouble(word_at(2), 1, 1)
+    return wrong if wrong < 0
+    (holdings + word_at(2).to_i64).value = word_at(4).unsafe_to_u16
+    6
+  end
+
+  def self.write_coils : Int32
+    first = word_at(2)
+    count = word_at(4)
+    wrong = trouble(first, count, 1968)
+    return wrong if wrong < 0
+    return 0 &- WRONG_VALUE.to_i32 if at(6).to_i32 != (count &+ 7) // 8
+    count.times do |i|
+      bit = (at(7 &+ i // 8).to_u32 >> (i % 8)) & 1_u32
+      (coils + (first &+ i).to_i64).value = bit.unsafe_to_u8
+    end
+    6
+  end
+
+  def self.write_words : Int32
+    first = word_at(2)
+    count = word_at(4)
+    wrong = trouble(first, count, 123)
+    return wrong if wrong < 0
+    return 0 &- WRONG_VALUE.to_i32 if at(6).to_i32 != count &* 2
+    count.times { |i| (holdings + (first &+ i).to_i64).value = word_at(7 &+ i &* 2).unsafe_to_u16 }
+    6
+  end
+
+  # ---- the tables and the message ----
+
+  def self.inputs : UInt16*
+    pointerof(@@inputs).as(Pointer(UInt16))
+  end
+
+  def self.holdings : UInt16*
+    pointerof(@@holdings).as(Pointer(UInt16))
+  end
+
+  def self.discretes : UInt8*
+    pointerof(@@discretes).as(Pointer(UInt8))
+  end
+
+  def self.coils : UInt8*
+    pointerof(@@coils).as(Pointer(UInt8))
+  end
+
+  def self.message : UInt8*
+    pointerof(@@message).as(Pointer(UInt8))
+  end
+
+  def self.at(i : Int32) : UInt8
+    (message + i.to_i64).value
+  end
+
+  def self.word_at(i : Int32) : Int32
+    (at(i).to_i32 << 8) | at(i &+ 1).to_i32
+  end
+
+  def self.put(i : Int32, byte : UInt8) : Nil
+    (message + i.to_i64).value = byte
+  end
+
+  def self.place(address : Int32) : Int64
+    panic("this Modbus device has the addresses 0 to 63") if address < 0 || address >= SIZE
+    address.to_i64
+  end
+
+  def self.word(value : Int32) : UInt16
+    panic("a Modbus register holds -32768 to 65535") if value < -32768 || value > 65535
+    value.unsafe_to_u16
+  end
+end

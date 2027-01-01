@@ -1,25 +1,49 @@
 # Arm's AN505 machine, as QEMU plays it: a Cortex-M33, the kind of processor the
 # Raspberry Pi Pico 2 has. It is here to run programs on that processor; the rest
 # of the Pico 2 is not in it.
+@[Unsafe("the serial port's bytes, where a protocol keeps them")]
 require "../../core/core"
 require "../../arch/arm/arm"
 require "../../arch/arm/helpers"
 require "../../arch/arm/semihosting"
 require "../../arch/arm/stack_limit"
+require "../../arch/arm/time"
+require "../../parts/modbus"
 
 struct Board
+  @@words : Bool = true
+
   CLOCK = 20000000_u32
 
   def self.start : Nil
     guard_stack
     Register.new(0x50200010_u64).value = 16_u32 # the serial port's speed
-    Register.new(0x50200008_u64).value = 1_u32  # and its sender, on
+    Register.new(0x50200008_u64).value = 3_u32  # its sender and its receiver, on
   end
 
-  def self.write(byte : UInt8) : Nil
+  def self.put(byte : UInt8) : Nil
     while (Register.new(0x50200004_u64).value & 1_u32) != 0_u32
     end
     Register.new(0x50200000_u64).value = byte.to_u32
+  end
+
+  def self.write(byte : UInt8) : Nil
+    put byte if @@words
+  end
+
+  # The line carries a protocol's bytes from now on: words would break into it.
+  def self.start_bytes : Nil
+    @@words = false
+  end
+
+  # The next byte that came over the line, or nil.
+  def self.read? : UInt8?
+    return nil if (Register.new(0x50200004_u64).value & 2_u32) == 0_u32
+    Register.new(0x50200000_u64).value.unsafe_to_u8
+  end
+
+  def self.send(bytes : UInt8*, count : Int32) : Nil
+    count.times { |i| put((bytes + i.to_i64).value) }
   end
 
   def self.stop(well : Bool) : NoReturn

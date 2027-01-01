@@ -1,0 +1,46 @@
+# The computer's end of ../modbus_device.iyi: reads the board's temperature over
+# USB, and switches its light.
+#
+#   iyi run light.iyi -- /dev/cu.usbmodemiyi1         reads
+#   iyi run light.iyi -- /dev/cu.usbmodemiyi1 on      switches the light on, or off
+module light
+
+import github.com/cangnss/iyi-modbus/client::{ModbusClient}
+import github.com/cangnss/iyi-modbus/protocol::{Framing}
+import github.com/cangnss/iyi-modbus/serial::{Parity, SerialDialer}
+
+def main : Int32
+  port = Program.args[0]?
+  wanted = Program.args[1]?
+  if port.nil? || !(wanted.nil? || wanted == "on" || wanted == "off")
+    STDERR.puts "usage: iyi run light.iyi -- PORT [on|off]"
+    return 2
+  end
+
+  # Over USB the speed means nothing. iyi-modbus writes only where it is told it may.
+  board = ModbusClient.new(SerialDialer.new(port, 9600, Parity::None), Framing::Rtu, unit_id: 1, allow_writes: true)
+  if wanted
+    failed = board.write_coil(0, wanted == "on")
+    return trouble(failed.message) if failed
+  end
+  numbers = board.read_input_registers(0, 2)
+  return trouble(numbers.message) unless numbers.is_a?(Array(UInt16))
+  light = board.read_coils(0, 1)
+  return trouble(light.message) unless light.is_a?(Array(Bool))
+
+  # A number below zero comes as one above 32767.
+  tenths = numbers[0].to_i32
+  tenths -= 65536 if tenths > 32767
+  puts "temperature  #{tenths / 10.0} C"
+  puts "running for  #{numbers[1]} s"
+  puts "light        #{light[0] ? "on" : "off"}"
+  board.close
+  0
+end
+
+def trouble(why : String) : Int32
+  STDERR.puts "light: #{why}"
+  1
+end
+
+exit main
