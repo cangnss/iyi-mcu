@@ -36,9 +36,12 @@ brew install llvm lld qemu
 ./mcu setup
 ./mcu run examples/thermostat.iyi
 ./mcu run examples/temperature.iyi qemu-rv32
+MCU_SECONDS=0 ./mcu run examples/oven.iyi
 ```
 
 On Debian or Ubuntu the first line is `sudo apt install clang lld llvm qemu-system-arm qemu-system-misc git curl`.
+
+The last one goes on until Ctrl-C.
 
 `setup` runs once. It takes about a minute after the downloads, and up to 7 GB of memory. An installed iyi is not needed and not touched.
 
@@ -48,9 +51,17 @@ On Debian or Ubuntu the first line is `sudo apt install clang lld llvm qemu-syst
 | `./mcu build PROGRAM.iyi [BOARD]` | builds it and says how much room it takes |
 | `./mcu upload PROGRAM.iyi [BOARD]` | puts it on a real board, and leaves the USB port to other programs |
 | `./mcu listen` | shows what the board on USB writes |
+| `./mcu find` | says which board is on USB, and changes nothing |
 | `./mcu test` | runs every test on every board |
 | `./mcu doctor` | says which tools are missing |
 | `./mcu boards` | lists the boards |
+
+| Setting | What it does |
+|---|---|
+| `MCU_SECONDS=30` | how long a program may run in the emulator: 10 when not said, 0 for no end |
+| `MCU_OUT=FOLDER` | where what is built goes, as `FOLDER/BOARD/PROGRAM/`: `.build` when not said |
+
+For a program that calls `./mcu`: stopping it with SIGTERM or SIGINT stops the emulator too. SIGKILL does not. `./mcu find` writes `pico2 drive PLACE` for a board that waits for a program and `pico2 running PORT` for one that runs a program of iyi, and ends with 1 when there is none.
 
 | Board | Processor |
 |---|---|
@@ -129,6 +140,43 @@ There are 64 of each kind, from address 0. It answers functions 1 to 6, 15 and 1
 
 On the Pico 2 the line is the USB cable. An RS-485 line, as in a plant, is not there yet.
 
+## A sensor
+
+The BME280 measures the temperature, the humidity and the pressure of the air. It talks over I2C, two wires that many sensors can share. Connect it while the USB cable is out:
+
+| BME280 | Pico 2 |
+|---|---|
+| VIN or VCC | 3V3 (pin 36) |
+| GND | GND (pin 38) |
+| SDA | GP4 (pin 6) |
+| SCL | GP5 (pin 7) |
+
+```bash
+./mcu run examples/i2c_scan.iyi pico2
+./mcu run examples/weather.iyi pico2
+```
+
+The first one says which addresses answer: 118 or 119 for a BME280. If nobody does, a wire is wrong. The second one writes the numbers every two seconds.
+
+| In a program | What it does |
+|---|---|
+| `Bme280.read` | measures once. `false` when no sensor answers. It may be plugged in later |
+| `Bme280.temperature`, `humidity`, `pressure` | the last numbers: degrees Celsius, percent, hPa |
+| `Bme280.humidity?` | whether the sensor has humidity. The BMP280, often sold as a BME280, has not |
+| `I2C.start 6, 7` | other pins for SDA and SCL: an even one and the next. Without it, GP4 and GP5 |
+| `I2C.read(0x76, 0xd0)` | one register of a sensor, or `nil` when it does not answer |
+| `I2C.write(0x76, 0xf4, 0x25_u8)` | writes one. `false` when it does not answer |
+
+`examples/weather_station.iyi` puts the numbers on Modbus, and `examples/computer/weather.iyi` reads them on the computer:
+
+```bash
+./mcu upload examples/weather_station.iyi pico2
+cd examples/computer
+iyi run weather.iyi -- /dev/cu.usbmodemiyi1
+```
+
+The formulas for the BME280 are those of Bosch's own driver, and give the same numbers (`test/oracle/bme280.sh`).
+
 ## How it works
 
 iyi's compiler makes code for computers, and refuses microcontrollers. But before machine code it writes the program in an in-between form, its IR. iyi-mcu takes that and has LLVM do the rest:
@@ -144,8 +192,8 @@ The bridge has one rule: what it does not know, it refuses by name. A program th
 | `bridge/` | iyi's compiler as a library, and the part that writes LLVM's text |
 | `core/` | what every program has: `puts`, `times`, floats, registers, panics, start-up |
 | `arch/` | what belongs to a processor: ARM, RISC-V |
-| `chips/` | what belongs to a chip: clocks, pins, time, USB, its thermometer |
-| `parts/` | what any board can use: Modbus |
+| `chips/` | what belongs to a chip: clocks, pins, time, USB, I2C, its thermometer |
+| `parts/` | what any board can use: Modbus, the BME280 |
 | `boards/` | what belongs to a board: its memory, its light |
 | `docs/embedded/` | the study this work started from |
 
@@ -163,7 +211,7 @@ It costs room and time: a program that uses floats is about 5 KB larger, and eac
 
 - Say that it works on a real board. The addresses of the Pico 2 were compared with Raspberry Pi's own headers (`test/oracle/rp2350.sh`), and its programs ran in an emulator that someone else wrote ([rp2350sim](https://github.com/akhenakh/rp2350sim)); the board itself has not been there.
 - Be sold as a USB product: the numbers it gives itself are [pid.codes'](https://pid.codes/1209/0001/) for trying things out.
-- Read sensors: I2C, SPI, analog inputs and PWM are missing. Of the chip itself the temperature can be read.
+- Read every kind of sensor: SPI, analog inputs and PWM are missing. I2C works on the Pico 2 only.
 - Speak Modbus over RS-485.
 - Make objects: `.new` of a class, `Array`, `Hash`, and strings with `#{}` need memory to be made in. They are refused.
 - Roots, sines and the rest of `std/math`. The four operations, comparing and rounding work.

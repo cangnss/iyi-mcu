@@ -1,0 +1,12 @@
+# Which addresses answer on the I2C of the Pico 2, SDA on GP4 and SCL on GP5: the
+# first thing to run with a new sensor. A BME280 is 118 or 119.
+# only: pico2
+found = 0
+(0x77 - 0x08 + 1).times do |i|
+  # Every sensor lets its first register be read.
+  next if I2C.read(0x08 + i, 0).nil?
+  print "a sensor at "
+  puts 0x08 + i
+  found = found + 1
+end
+puts "nobody answers: look at the wires" if found == 0

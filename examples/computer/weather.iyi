@@ -1,0 +1,40 @@
+# The computer's end of ../weather_station.iyi: the air's numbers over USB, every
+# two seconds until Ctrl-C.
+#
+#   iyi run weather.iyi -- /dev/cu.usbmodemiyi1
+module weather
+
+import github.com/cangnss/iyi-modbus/client::{ModbusClient}
+import github.com/cangnss/iyi-modbus/protocol::{Framing}
+import github.com/cangnss/iyi-modbus/serial::{Parity, SerialDialer}
+
+def main : Int32
+  port = Program.args[0]?
+  if port.nil?
+    STDERR.puts "usage: iyi run weather.iyi -- PORT"
+    return 2
+  end
+  board = ModbusClient.new(SerialDialer.new(port, 9600, Parity::None), Framing::Rtu, unit_id: 1)
+  while true
+    answers = board.read_discrete_inputs(0, 1)
+    return trouble(answers.message) unless answers.is_a?(Array(Bool))
+    numbers = board.read_input_registers(0, 3)
+    return trouble(numbers.message) unless numbers.is_a?(Array(UInt16))
+    if answers[0]
+      # A number below zero comes as one above 32767.
+      tenths = numbers[0].to_i32
+      tenths -= 65536 if tenths > 32767
+      puts "#{tenths / 10.0} C   #{numbers[1] / 10.0} %   #{numbers[2] / 10.0} hPa"
+    else
+      puts "the sensor does not answer"
+    end
+    sleep 2000
+  end
+end
+
+def trouble(why : String) : Int32
+  STDERR.puts "weather: #{why}"
+  1
+end
+
+exit main

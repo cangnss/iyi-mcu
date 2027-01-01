@@ -9,6 +9,7 @@ require "../../arch/arm/semihosting"
 require "../../arch/arm/stack_limit"
 require "../../arch/arm/time"
 require "../../parts/modbus"
+require "../../parts/bme280"
 
 struct Board
   @@words : Bool = true

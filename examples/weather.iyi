@@ -1,0 +1,19 @@
+# A BME280 on the Pico 2: the temperature, the humidity and the pressure of the
+# air, every two seconds. The wires: 3V3 to VIN (or VCC), GND to GND, GP4 to SDA
+# and GP5 to SCL.
+# only: pico2
+while true
+  if Bme280.read
+    print "temperature "
+    puts Bme280.temperature
+    if Bme280.humidity?
+      print "humidity    "
+      puts Bme280.humidity
+    end
+    print "pressure    "
+    puts Bme280.pressure
+  else
+    puts "no sensor on GP4 and GP5"
+  end
+  wait 2000
+end

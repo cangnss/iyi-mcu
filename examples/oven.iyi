@@ -1,0 +1,24 @@
+# An oven that keeps itself at 200 degrees, one line every half second, for as long
+# as the board has power. On an emulator `./mcu run` stops it after ten seconds;
+# with MCU_SECONDS=0 before it, Ctrl-C does.
+# endless: 3
+heat = 185
+lamp = true
+step = 0
+
+while true
+  heat = heat + (lamp ? 6 : -3)
+  lamp = true if heat < 195
+  lamp = false if heat > 205
+  step = step + 1
+  print "step "
+  print step
+  print ": "
+  print heat
+  puts lamp ? " degrees, heating" : " degrees, resting"
+  wait 500
+end
+
+# => step 1: 191 degrees, heating
+# => step 2: 197 degrees, heating
+# => step 3: 203 degrees, heating

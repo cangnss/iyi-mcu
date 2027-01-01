@@ -1,0 +1,159 @@
+# The BME280's part, with a sensor of memory in the place of the wires: its
+# formulas against Bosch's own driver (test/oracle/bme280.sh gives the sums
+# below), and what it does when a sensor is missing, slow, or a BMP280.
+# only: qemu-cortex-m3 qemu-cortex-m33 qemu-rv32
+struct I2C
+  @@registers = uninitialized UInt8[256]
+  @@there : Int32 = 0
+  @@busy : Int32 = 0
+  @@state : UInt32 = 2463534242_u32
+
+  def self.put(register : Int32, value : Int32) : Nil
+    (pointerof(@@registers).as(Pointer(UInt8)) + register.to_i64).value = value.unsafe_to_u8
+  end
+
+  def self.plug(address : Int32, id : Int32) : Nil
+    @@there = address
+    put 0xd0, id
+  end
+
+  def self.unplug : Nil
+    @@there = 0
+  end
+
+  def self.read(address : Int32, register : Int32) : UInt8?
+    return nil if address != @@there
+    if register == 0xf3
+      @@busy = @@busy - 1
+      return @@busy >= 0 ? 9_u8 : 0_u8
+    end
+    (pointerof(@@registers).as(Pointer(UInt8)) + register.to_i64).value
+  end
+
+  def self.read(address : Int32, register : Int32, to : UInt8*, count : Int32) : Bool
+    return false if address != @@there
+    count.times { |i| (to + i.to_i64).value = read(address, register + i) || 0_u8 }
+    true
+  end
+
+  def self.write(address : Int32, register : Int32, value : UInt8) : Bool
+    return false if address != @@there
+    @@busy = 3 if register == 0xf4 || register == 0xe0
+    true
+  end
+
+  # ---- numbers ----
+
+  def self.next_number : UInt32
+    @@state = @@state ^ (@@state << 13)
+    @@state = @@state ^ (@@state >> 17)
+    @@state = @@state ^ (@@state << 5)
+    @@state
+  end
+
+  # The factory's numbers of one sensor, every one moved by up to a sixteenth.
+  def self.another_sensor : Nil
+    word 0x88, 27504
+    word 0x8a, 26435
+    word 0x8c, -1000
+    word 0x8e, 36477
+    word 0x90, -10685
+    word 0x92, 3024
+    word 0x94, 2855
+    word 0x96, 140
+    word 0x98, -7
+    word 0x9a, 15500
+    word 0x9c, -14600
+    word 0x9e, 6000
+    put 0xa1, 75
+    word 0xe1, 362
+    put 0xe3, 0
+    h4 = 313 + (next_number % 32_u32).to_i32
+    h5 = 50 - (next_number % 100_u32).to_i32
+    put 0xe4, h4 >> 4
+    put 0xe5, (h4 & 15) | ((h5 & 15) << 4)
+    put 0xe6, h5 >> 4
+    put 0xe7, 30 - (next_number % 60_u32).to_i32
+  end
+
+  def self.word(register : Int32, middle : Int32) : Nil
+    far = middle < 0 ? 0 - middle : middle
+    value = middle + (next_number % (far // 8 + 1).to_u32).to_i32 - far // 16
+    put register, value & 255
+    put register + 1, value >> 8
+  end
+
+  # Any measurement, but for the one that says there is none, and pressures below
+  # zero: Bosch's driver makes the highest of those, this one the lowest.
+  def self.another_measurement : Nil
+    8.times { |i| put 0xf7 + i, (next_number & 255_u32).to_i32 }
+    put 0xf7, 32 + (next_number % 128_u32).to_i32
+    put 0xfa, 0x7f if (next_number & 1_u32) == 1_u32
+  end
+end
+
+def sum(so_far : UInt32, number : Int32) : UInt32
+  (so_far ^ number.unsafe_to_u32) &* 16777619_u32
+end
+
+puts Bme280.read
+
+I2C.plug 0x76, 0x60
+t = 2166136261_u32
+h = t
+p = t
+refused = 0
+300.times do
+  I2C.another_sensor
+  I2C.unplug
+  refused = refused + 1 if !Bme280.read
+  I2C.plug 0x76, 0x60
+  I2C.another_measurement
+  refused = refused + 1000 if !Bme280.read
+  t = sum(t, Bme280.temperature_in_hundredths)
+  h = sum(h, Bme280.humidity_in_1024ths)
+  p = sum(p, Bme280.pressure_in_hundredths)
+end
+puts refused
+puts t
+puts h
+puts p
+
+# The example in Bosch's data sheet of the pressure and the temperature, on a
+# BMP280 at the other address.
+I2C.unplug
+Bme280.read
+"\x70\x6b\x43\x67\x18\xfc\x7d\x8e\x43\xd6\xd0\x0b\x27\x0b\x8c\x00\xf9\xff\x8c\x3c\xf8\xc6\x70\x17".each_byte do |byte|
+  I2C.put 0x88 + refused - 300, byte.to_i32
+  refused = refused + 1
+end
+refused = 300
+"\x65\x5a\xc0\x7e\xed\x00".each_byte do |byte|
+  I2C.put 0xf7 + refused - 300, byte.to_i32
+  refused = refused + 1
+end
+I2C.plug 0x77, 0x58
+puts Bme280.read
+puts Bme280.temperature
+puts Bme280.pressure
+puts Bme280.humidity?
+
+# It measured nothing, or is something else.
+I2C.put 0xfa, 0x80
+I2C.put 0xfb, 0
+I2C.put 0xfc, 0
+puts Bme280.read
+I2C.plug 0x77, 0x61
+puts Bme280.read
+
+# => false
+# => 300
+# => 1939353910
+# => 2514060360
+# => 2102421699
+# => true
+# => 25.08
+# => 1006.5328
+# => false
+# => false
+# => false

@@ -17,7 +17,7 @@ mkdir -p "$work"
 bad=0
 for board in qemu-cortex-m3 qemu-cortex-m33 qemu-rv32; do
   echo "$board"
-  (cd "$root" && ./mcu build test/interop/device.iyi "$board" >/dev/null)
+  (cd "$root" && MCU_OUT="" ./mcu build test/interop/device.iyi "$board" >/dev/null)
   . "$root/boards/$board/board.conf"
   port=5021
   $emulator -display none -monitor none -serial "tcp:127.0.0.1:$port,server=on,wait=off" -kernel "$root/.build/$board/device/program.elf" </dev/null >"$work/emulator.txt" 2>&1 &

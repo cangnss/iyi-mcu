@@ -7,7 +7,9 @@ require "../../arch/arm/stack_limit"
 require "../../chips/rp2350/rp2350"
 require "../../chips/rp2350/usb"
 require "../../chips/rp2350/temperature"
+require "../../chips/rp2350/i2c"
 require "../../parts/modbus"
+require "../../parts/bme280"
 
 # The green light on the board.
 LED = 25

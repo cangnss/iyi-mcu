@@ -1,0 +1,24 @@
+# A BME280 that a computer reads over Modbus, on USB: sensor, Pico 2, Modbus,
+# computer. The wires are those of weather.iyi. Put it on the board with
+# `./mcu upload`.
+#
+#   input register 0    the temperature, in tenths of a degree
+#   input register 1    the humidity, in tenths of a percent
+#   input register 2    the pressure, in tenths of a hPa
+#   discrete input 0    whether the sensor answers: if not, the numbers are old
+#   coil 0              the light
+# only: pico2
+led = Pin.output(LED)
+Modbus.start 1
+
+while true
+  answers = Bme280.read
+  Modbus.set_discrete 0, answers
+  if answers
+    Modbus.set_input 0, (Bme280.temperature * 10.0).round.to_i
+    Modbus.set_input 1, (Bme280.humidity * 10.0).round.to_i
+    Modbus.set_input 2, (Bme280.pressure * 10.0).round.to_i
+  end
+  led.set Modbus.coil?(0)
+  Modbus.serve 1000
+end

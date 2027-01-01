@@ -36,9 +36,12 @@ brew install llvm lld qemu
 ./mcu setup
 ./mcu run examples/thermostat.iyi
 ./mcu run examples/temperature.iyi qemu-rv32
+MCU_SECONDS=0 ./mcu run examples/oven.iyi
 ```
 
 Debian ya da Ubuntu'da ilk satır şu: `sudo apt install clang lld llvm qemu-system-arm qemu-system-misc git curl`.
+
+Sonuncusu Ctrl-C'ye basana kadar sürer.
 
 `setup` bir kez çalıştırılır. İndirmelerden sonra yaklaşık bir dakika sürer ve 7 GB'a kadar bellek kullanır. Bilgisayarında iyi kurulu olması gerekmez, kuruluysa ona dokunulmaz.
 
@@ -48,9 +51,17 @@ Debian ya da Ubuntu'da ilk satır şu: `sudo apt install clang lld llvm qemu-sys
 | `./mcu build PROGRAM.iyi [KART]` | Derler, ne kadar yer kapladığını söyler |
 | `./mcu upload PROGRAM.iyi [KART]` | Programı gerçek karta koyar, USB portunu başka programlara bırakır |
 | `./mcu listen` | USB'deki kartın yazdıklarını gösterir |
+| `./mcu find` | USB'de hangi kartın takılı olduğunu söyler, hiçbir şeyi değiştirmez |
 | `./mcu test` | Bütün testleri bütün kartlarda çalıştırır |
 | `./mcu doctor` | Hangi araçların eksik olduğunu söyler |
 | `./mcu boards` | Kartları listeler |
+
+| Ayar | Ne yapar? |
+|---|---|
+| `MCU_SECONDS=30` | Programın emülatörde en fazla kaç saniye çalışacağı: yazılmazsa 10, 0 ise sınırsız |
+| `MCU_OUT=KLASÖR` | Derlenenlerin yeri, `KLASÖR/KART/PROGRAM/` biçiminde: yazılmazsa `.build` |
+
+`./mcu`'yu çağıran bir program yazıyorsan: SIGTERM ya da SIGINT ile durdurulduğunda emülatör de kapanır, SIGKILL ile kapanmaz. `./mcu find`, program bekleyen kart için `pico2 drive YER`, iyi programı çalıştıran kart için `pico2 running PORT` yazar. Kart yoksa 1 koduyla biter.
 
 | Kart | İşlemci |
 |---|---|
@@ -129,6 +140,43 @@ Her türden 64 tane var, adresler 0'dan başlar. Modbus RTU olarak 1-6, 15 ve 16
 
 Pico 2'de hat, USB kablosudur. Fabrikadaki gibi RS-485 hattı henüz yok.
 
+## Sensör
+
+BME280 havanın sıcaklığını, nemini ve basıncını ölçer. I2C ile konuşur: birçok sensörün paylaşabildiği iki kablo. Kabloları USB takılı değilken bağla:
+
+| BME280 | Pico 2 |
+|---|---|
+| VIN ya da VCC | 3V3 (36. bacak) |
+| GND | GND (38. bacak) |
+| SDA | GP4 (6. bacak) |
+| SCL | GP5 (7. bacak) |
+
+```bash
+./mcu run examples/i2c_scan.iyi pico2
+./mcu run examples/weather.iyi pico2
+```
+
+İlki hangi adreslerin cevap verdiğini söyler: BME280 için 118 ya da 119. Cevap veren yoksa kablolardan biri yanlıştır. İkincisi değerleri iki saniyede bir yazar.
+
+| Programda | Ne yapar? |
+|---|---|
+| `Bme280.read` | Bir kez ölçer. Sensör cevap vermezse `false`. Sensör sonradan da takılabilir |
+| `Bme280.temperature`, `humidity`, `pressure` | Son değerler: santigrat derece, yüzde, hPa |
+| `Bme280.humidity?` | Sensörün nem ölçüp ölçmediği. Sık sık BME280 diye satılan BMP280 ölçmez |
+| `I2C.start 6, 7` | SDA ve SCL için başka pinler: bir çift sayı ve sonraki. Yazılmazsa GP4 ve GP5 |
+| `I2C.read(0x76, 0xd0)` | Sensörün bir register'ı, cevap yoksa `nil` |
+| `I2C.write(0x76, 0xf4, 0x25_u8)` | Bir register'a yazar. Cevap yoksa `false` |
+
+`examples/weather_station.iyi` değerleri Modbus'tan verir, `examples/computer/weather.iyi` bilgisayarda okur:
+
+```bash
+./mcu upload examples/weather_station.iyi pico2
+cd examples/computer
+iyi run weather.iyi -- /dev/cu.usbmodemiyi1
+```
+
+BME280'in hesapları Bosch'un kendi sürücüsündekilerdir ve aynı sayıları verir (`test/oracle/bme280.sh`).
+
 ## Nasıl çalışıyor?
 
 iyi'nin derleyicisi bilgisayarlar için kod üretir, mikrodenetleyicileri reddeder. Ama makine kodundan önce programı ara bir biçimde yazar (IR, ara kod). iyi-mcu bunu alır, gerisini LLVM'e yaptırır:
@@ -144,8 +192,8 @@ Köprünün tek kuralı var: tanımadığı şeyi adını söyleyerek reddeder. 
 | `bridge/` | Kütüphane olarak iyi'nin derleyicisi ve LLVM metnini yazan bölüm |
 | `core/` | Her programda bulunanlar: `puts`, `times`, ondalıklı sayılar, register'lar, panik, açılış |
 | `arch/` | İşlemciye özel olanlar: ARM, RISC-V |
-| `chips/` | Çipe özel olanlar: saatler, pinler, zaman, USB, sıcaklık ölçer |
-| `parts/` | Her kartın kullanabildikleri: Modbus |
+| `chips/` | Çipe özel olanlar: saatler, pinler, zaman, USB, I2C, sıcaklık ölçer |
+| `parts/` | Her kartın kullanabildikleri: Modbus, BME280 |
 | `boards/` | Karta özel olanlar: belleği, ışığı |
 | `docs/embedded/tr/` | Bu işin başladığı inceleme |
 
@@ -163,7 +211,7 @@ Bedeli yer ve zamandır: Ondalıklı sayı kullanan program yaklaşık 5 KB büy
 
 - Gerçek kartta çalıştığını söylemek. Pico 2'nin adresleri Raspberry Pi'nin kendi dosyalarıyla karşılaştırıldı (`test/oracle/rp2350.sh`), programlar da başkasının yazdığı bir emülatörde çalıştı ([rp2350sim](https://github.com/akhenakh/rp2350sim)). Kartın kendisi henüz denenmedi.
 - USB ürünü olarak satılmak: Kendini tanıttığı numaralar [pid.codes'un](https://pid.codes/1209/0001/) deneme numaraları.
-- Sensör okumak: I2C, SPI, analog giriş ve PWM yok. Yalnızca çipin kendi sıcaklığı okunabiliyor.
+- Her tür sensörü okumak: SPI, analog giriş ve PWM yok. I2C yalnızca Pico 2'de çalışıyor.
 - RS-485 üzerinden Modbus konuşmak.
 - Nesne oluşturmak: sınıfların `.new`'u, `Array`, `Hash` ve içinde `#{}` olan metinler bellek ister. Bunlar reddedilir.
 - Karekök, sinüs gibi `std/math` işlemleri. Dört işlem, karşılaştırma ve yuvarlama çalışıyor.

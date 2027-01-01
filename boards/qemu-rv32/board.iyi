@@ -5,6 +5,7 @@ require "../../core/core"
 require "../../arch/riscv/riscv"
 require "../../arch/riscv/helpers"
 require "../../parts/modbus"
+require "../../parts/bme280"
 
 struct Board
   @@words : Bool = true

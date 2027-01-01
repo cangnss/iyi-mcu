@@ -1,0 +1,204 @@
+# The BME280, a sensor for the temperature, the humidity and the pressure of the
+# air, on a board's I2C.
+#
+#   if Bme280.read
+#     puts Bme280.temperature    # degrees Celsius
+#     puts Bme280.humidity       # percent
+#     puts Bme280.pressure       # hPa
+#   else
+#     puts "no sensor"
+#   end
+#
+# `read` finds the sensor by itself, also one that was plugged in later. The
+# BMP280, which is often sold in its place, works too: it has no humidity, and
+# `humidity?` says so.
+@[Unsafe("the sensor's numbers, kept where they always are: a chip has no heap")]
+struct Bme280
+  ID      = 0xd0
+  RESET   = 0xe0
+  HUMID   = 0xf2
+  STATUS  = 0xf3
+  CONTROL = 0xf4
+  RESULTS = 0xf7
+
+  @@address : Int32 = 0
+  @@humidity : Bool = false
+  # What the factory measured of this one sensor: its registers 0x88 to 0xa1, and
+  # 0xe1 to 0xe7 after them.
+  @@factory = uninitialized UInt8[33]
+  @@raw = uninitialized UInt8[8]
+  @@fine : Int32 = 0
+
+  # Measures once, which takes a hundredth of a second. false where no sensor
+  # answers; the numbers are then the last ones.
+  def self.read : Bool
+    return true if (@@address != 0 || find) && measure
+    @@address = 0
+    false
+  end
+
+  def self.temperature : Float64
+    temperature_in_hundredths.to_f64 / 100.0
+  end
+
+  def self.humidity : Float64
+    humidity_in_1024ths.to_f64 / 1024.0
+  end
+
+  def self.pressure : Float64
+    pressure_in_hundredths.to_f64 / 10000.0
+  end
+
+  # Whether this sensor has humidity: a BMP280 has not.
+  def self.humidity? : Bool
+    @@humidity
+  end
+
+  # ---- the sensor ----
+
+  # The address is one of two, by how the module is wired.
+  def self.find : Bool
+    2.times do |i|
+      address = 0x76 + i
+      id = I2C.read(address, ID)
+      next unless id == 0x60_u8 || id == 0x58_u8
+      @@humidity = id == 0x60_u8
+      return false unless I2C.write(address, RESET, 0xb6_u8)
+      wait 3
+      return false unless quiet?(address, 1_u8)
+      return false unless I2C.read(address, 0x88, factory, 26)
+      return false if @@humidity && !I2C.read(address, 0xe1, factory + 26_i64, 7)
+      @@address = address
+      return true
+    end
+    false
+  end
+
+  def self.measure : Bool
+    # Each thing once, and then asleep until the next time: 0x25.
+    return false if @@humidity && !I2C.write(@@address, HUMID, 1_u8)
+    return false unless I2C.write(@@address, CONTROL, 0x25_u8)
+    wait 10
+    return false unless quiet?(@@address, 8_u8)
+    return false unless I2C.read(@@address, RESULTS, raw, @@humidity ? 8 : 6)
+    # What the sensor holds when it has measured nothing.
+    return false if raw_temperature == 0x80000
+    temperature_in_hundredths
+    true
+  end
+
+  # Until the sensor is through with what this bit of its status stands for.
+  def self.quiet?(address : Int32, bit : UInt8) : Bool
+    20.times do
+      status = I2C.read(address, STATUS)
+      return false if status.nil?
+      return true if (status & bit) == 0_u8
+      wait 1
+    end
+    false
+  end
+
+  # ---- from what it measured to what it means ----
+  # The formulas are those of Bosch's own driver (BSD-3-Clause, Bosch Sensortec),
+  # and give the same numbers: test/oracle/bme280.sh.
+
+  def self.temperature_in_hundredths : Int32
+    a = over(over(raw_temperature, 8) - word(0) * 2, 2048, signed(2))
+    b = over(raw_temperature, 16) - word(0)
+    b = over(over(b &* b, 4096) &* signed(4), 16384)
+    @@fine = a &+ b
+    within(over(@@fine &* 5 &+ 128, 256), -4000, 8500)
+  end
+
+  # In 1024ths of a percent.
+  def self.humidity_in_1024ths : Int32
+    return 0 unless @@humidity
+    middle = at(30).to_i32
+    h4 = small(29) * 16 | (middle & 15)
+    h5 = small(31) * 16 | (middle >> 4)
+    a = @@fine &- 76800
+    raw_humidity = at(6, raw).to_i32 << 8 | at(7, raw).to_i32
+    b = over(raw_humidity &* 16384 &- h4 &* 1048576 &- h5 &* a &+ 16384, 32768)
+    c = over(over(a &* small(32), 1024) &* (over(a &* at(28).to_i32, 2048) &+ 32768), 1024) &+ 2097152
+    d = b &* over(c &* signed(26) &+ 8192, 16384)
+    e = over(d, 32768)
+    d = d &- over(over(e &* e, 128) &* at(25).to_i32, 16)
+    within(over(within(d, 0, 419430400), 4096), 0, 102400)
+  end
+
+  # In hundredths of a pascal.
+  def self.pressure_in_hundredths : Int32
+    a = @@fine.to_i64 - 128000_i64
+    b = a &* a &* long(16) &+ a &* long(14) &* 131072_i64 &+ long(12) &* 34359738368_i64
+    a = over(a &* a &* long(10), 256_i64) &+ a &* long(8) &* 4096_i64
+    a = over((140737488355328_i64 &+ a) &* word(6).to_i64, 8589934592_i64)
+    return 3000000 if a == 0_i64
+    c = over(((1048576 - raw_pressure).to_i64 &* 2147483648_i64 &- b) &* 3125_i64, a)
+    d = over(long(22) &* over(c, 8192_i64) &* over(c, 8192_i64), 33554432_i64)
+    c = over(c &+ d &+ over(long(20) &* c, 524288_i64), 256_i64) &+ long(18) &* 16_i64
+    pressure = over(over(c, 2_i64) &* 100_i64, 128_i64)
+    return 3000000 if pressure < 3000000_i64
+    pressure > 11000000_i64 ? 11000000 : pressure.to_i32
+  end
+
+  # C's division, toward zero.
+  def self.over(number : Int32, by : Int32) : Int32
+    number.unsafe_div(by)
+  end
+
+  def self.over(number : Int64, by : Int64) : Int64
+    number.unsafe_div(by)
+  end
+
+  def self.over(number : Int32, by : Int32, times : Int32) : Int32
+    over(number &* times, by)
+  end
+
+  def self.within(number : Int32, least : Int32, most : Int32) : Int32
+    return least if number < least
+    number > most ? most : number
+  end
+
+  def self.raw_pressure : Int32
+    at(0, raw).to_i32 << 12 | at(1, raw).to_i32 << 4 | at(2, raw).to_i32 >> 4
+  end
+
+  def self.raw_temperature : Int32
+    at(3, raw).to_i32 << 12 | at(4, raw).to_i32 << 4 | at(5, raw).to_i32 >> 4
+  end
+
+  # ---- its bytes ----
+
+  def self.factory : UInt8*
+    pointerof(@@factory).as(Pointer(UInt8))
+  end
+
+  def self.raw : UInt8*
+    pointerof(@@raw).as(Pointer(UInt8))
+  end
+
+  def self.at(i : Int32, bytes : UInt8* = factory) : UInt8
+    (bytes + i.to_i64).value
+  end
+
+  # Two bytes, the low one first.
+  def self.word(i : Int32) : Int32
+    at(i).to_i32 | at(i + 1).to_i32 << 8
+  end
+
+  # The same, below zero too.
+  def self.signed(i : Int32) : Int32
+    number = word(i)
+    number > 32767 ? number - 65536 : number
+  end
+
+  def self.long(i : Int32) : Int64
+    signed(i).to_i64
+  end
+
+  # One byte, below zero too.
+  def self.small(i : Int32) : Int32
+    number = at(i).to_i32
+    number > 127 ? number - 256 : number
+  end
+end
