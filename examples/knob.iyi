@@ -1,0 +1,16 @@
+# A knob (a potentiometer of 10 kOhm) sets how bright the light on the board is.
+# The wires: the knob's ends to 3V3 and GND, its middle to GP26.
+# only: pico2
+knob = Pin.analog(26)
+light = Pin.pwm(LED)
+rounds = 0
+
+while true
+  light.share = knob.read * 16
+  if rounds % 50 == 0
+    print knob.millivolts
+    puts " millivolts"
+  end
+  rounds = rounds + 1
+  wait 10
+end

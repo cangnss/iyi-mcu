@@ -101,6 +101,30 @@ The first time, hold the board's BOOTSEL button while you plug in the USB cable.
 
 A program that panics makes the light blink fast.
 
+## A knob, a dimmer, a servo
+
+```crystal
+knob = Pin.analog(26)
+light = Pin.pwm(LED)
+
+while true
+  light.share = knob.read * 16
+  wait 10
+end
+```
+
+`examples/knob.iyi` needs a knob (a potentiometer of 10 kOhm): its ends to 3V3 and GND, its middle to GP26. `examples/breathe.iyi` needs nothing but the board.
+
+| In a program | What it does |
+|---|---|
+| `Pin.analog(26)` | a pin that measures a voltage: GP26, GP27 or GP28 |
+| `knob.read`, `knob.millivolts` | 0 to 4095, or 0 to 3300: sixteen measurements, averaged |
+| `Pin.pwm(15)`, `Pin.pwm(15, 50)` | a pin that goes on and off quickly: 1000 times a second, or 50 |
+| `light.percent = 30` | on for 30 percent of the time. `light.share` is the same from 0 to 65535 |
+| `servo.microseconds = 1500` | on for so long each time, as a servo wants it |
+
+Never put more than 3.3 volts on a pin: it breaks the chip. A pin cannot drive a motor by itself, that takes a driver. Neighbours such as GP14 and GP15 have one PWM speed between them, and GP0 and GP16 one output: a program that asks for more panics.
+
 ## A Modbus device
 
 Modbus is how meters, drives and PLCs talk in a plant. A program can be such a device: `Modbus` keeps its numbers and answers the computer.
@@ -192,7 +216,7 @@ The bridge has one rule: what it does not know, it refuses by name. A program th
 | `bridge/` | iyi's compiler as a library, and the part that writes LLVM's text |
 | `core/` | what every program has: `puts`, `times`, floats, registers, panics, start-up |
 | `arch/` | what belongs to a processor: ARM, RISC-V |
-| `chips/` | what belongs to a chip: clocks, pins, time, USB, I2C, its thermometer |
+| `chips/` | what belongs to a chip: clocks, pins, time, USB, I2C, analog inputs, PWM, its thermometer |
 | `parts/` | what any board can use: Modbus, the BME280 |
 | `boards/` | what belongs to a board: its memory, its light |
 | `docs/embedded/` | the study this work started from |
@@ -211,7 +235,7 @@ It costs room and time: a program that uses floats is about 5 KB larger, and eac
 
 - Say that it works on a real board. The addresses of the Pico 2 were compared with Raspberry Pi's own headers (`test/oracle/rp2350.sh`), and its programs ran in an emulator that someone else wrote ([rp2350sim](https://github.com/akhenakh/rp2350sim)); the board itself has not been there.
 - Be sold as a USB product: the numbers it gives itself are [pid.codes'](https://pid.codes/1209/0001/) for trying things out.
-- Read every kind of sensor: SPI, analog inputs and PWM are missing. I2C works on the Pico 2 only.
+- Talk SPI. Pins, I2C, analog inputs and PWM work on the Pico 2 only.
 - Speak Modbus over RS-485.
 - Make objects: `.new` of a class, `Array`, `Hash`, and strings with `#{}` need memory to be made in. They are refused.
 - Roots, sines and the rest of `std/math`. The four operations, comparing and rounding work.

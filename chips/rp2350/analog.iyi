@@ -1,0 +1,81 @@
+# The pins that measure a voltage, GP26, GP27 and GP28: for a knob, and for every
+# sensor that says what it sees by a voltage.
+#
+#   knob = Pin.analog(26)
+#   knob.read          # 0 to 4095
+#   knob.millivolts    # 0 to 3300
+#
+# Never more than 3.3 volts on a pin: more breaks the chip.
+struct Adc
+  ADC_BASE                   = 0x400a0000_u64
+  ADC_CS_OFFSET              =       0x00_u64
+  ADC_RESULT_OFFSET          =       0x04_u64
+  CLOCKS_CLK_ADC_CTRL_OFFSET =       0x6c_u64
+
+  RESETS_RESET_ADC_BITS                   = 0x00000001_u32
+  CLOCKS_CLK_ADC_CTRL_ENABLE_BITS         = 0x00000800_u32
+  ADC_CS_EN_BITS                          = 0x00000001_u32
+  ADC_CS_TS_EN_BITS                       = 0x00000002_u32
+  ADC_CS_START_ONCE_BITS                  = 0x00000004_u32
+  ADC_CS_READY_BITS                       = 0x00000100_u32
+  IO_BANK0_GPIO26_CTRL_FUNCSEL_VALUE_NULL =       0x1f_u32
+
+  # Of the five things it can measure, the last: the chip's own thermometer.
+  THERMOMETER = 4
+
+  @@on : Bool = false
+
+  def self.start : Nil
+    return if @@on
+    # It runs on USB's 48 MHz.
+    RP2350.at(RP2350::CLOCKS_BASE, CLOCKS_CLK_ADC_CTRL_OFFSET).value = CLOCKS_CLK_ADC_CTRL_ENABLE_BITS
+    RP2350.restart RESETS_RESET_ADC_BITS
+    settings = RP2350.at(ADC_BASE, ADC_CS_OFFSET)
+    settings.value = ADC_CS_EN_BITS | ADC_CS_TS_EN_BITS
+    RP2350.until_set settings, ADC_CS_READY_BITS
+    # The thermometer takes a moment to settle.
+    wait 1
+    @@on = true
+  end
+
+  # 0 to 4095, for 0 to 3.3 volts.
+  def self.measure(input : Int32) : Int32
+    start
+    settings = RP2350.at(ADC_BASE, ADC_CS_OFFSET)
+    settings.value = ADC_CS_EN_BITS | ADC_CS_TS_EN_BITS | (input.to_u32 << 12) | ADC_CS_START_ONCE_BITS
+    RP2350.until_set settings, ADC_CS_READY_BITS
+    RP2350.at(ADC_BASE, ADC_RESULT_OFFSET).value.unsafe_to_i32
+  end
+
+  # Sixteen measurements together: one alone flickers.
+  def self.sum(input : Int32) : Int32
+    sum = 0
+    16.times { sum = sum + measure(input) }
+    sum
+  end
+end
+
+struct Analog
+  def initialize(@input : Int32)
+  end
+
+  def read : Int32
+    (Adc.sum(@input) + 8) // 16
+  end
+
+  def millivolts : Int32
+    (Adc.sum(@input) * 3300 + 32760) // 65520
+  end
+end
+
+struct Pin
+  def self.analog(number : Int32) : Analog
+    panic("only GP26, GP27 and GP28 measure a voltage") if number < 26 || number > 28
+    # The pin goes to nothing else of the chip: no pull, and nothing that reads
+    # it as on or off.
+    RP2350.at(RP2350::SIO_BASE, RP2350::SIO_GPIO_OE_CLR_OFFSET).value = bit_of(number)
+    RP2350.at(RP2350::IO_BANK0_BASE, RP2350::IO_BANK0_GPIO0_CTRL_OFFSET &+ number.to_u64 &* 8_u64).value = Adc::IO_BANK0_GPIO26_CTRL_FUNCSEL_VALUE_NULL
+    RP2350.at(RP2350::PADS_BANK0_BASE, RP2350::PADS_BANK0_GPIO0_OFFSET &+ number.to_u64 &* 4_u64).value = 0_u32
+    Analog.new(number - 26)
+  end
+end

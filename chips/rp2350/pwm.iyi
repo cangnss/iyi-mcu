@@ -1,0 +1,125 @@
+# PWM: a pin that goes on and off so fast that only the share of the time it is on
+# counts. That dims a light, sets a motor's speed through a driver, and tells a
+# servo where to turn.
+#
+#   light = Pin.pwm(LED)        # 1000 times a second
+#   light.percent = 30
+#
+#   servo = Pin.pwm(15, 50)     # a servo wants 50 a second
+#   servo.microseconds = 1500   # and a pulse of 1000 to 2000: here the middle
+#
+# A pin gives a few milliamperes: a light with its resistor, never a motor.
+struct Pwm
+  PWM_BASE           = 0x400a8000_u64
+  PWM_CH0_CSR_OFFSET =       0x00_u64
+  PWM_CH0_DIV_OFFSET =       0x04_u64
+  PWM_CH0_CTR_OFFSET =       0x08_u64
+  PWM_CH0_CC_OFFSET  =       0x0c_u64
+  PWM_CH0_TOP_OFFSET =       0x10_u64
+  PWM_CH1_CSR_OFFSET =       0x14_u64
+
+  RESETS_RESET_PWM_BITS                      = 0x00010000_u32
+  PWM_CH0_CSR_EN_BITS                        = 0x00000001_u32
+  IO_BANK0_GPIO15_CTRL_FUNCSEL_VALUE_PWM_B_7 =       0x04_u32
+
+  @@on : Bool = false
+  # How often a second each of the eight counters begins anew, 0 for one that
+  # nobody uses, and the pin on each one's two outputs, counted from 1.
+  @@speeds = uninitialized Int32[8]
+  @@pins = uninitialized UInt8[16]
+
+  # Every pin belongs to one of the eight counters the pins share: two
+  # neighbours, GP14 and GP15, have the same one, and GP0 and GP16 the same
+  # output of one.
+  def self.start(pin : Int32, speed : Int32) : Pwm
+    panic("PWM goes from 10 to 1000000 times a second") if speed < 10 || speed > 1000000
+    place = pin % 16
+    counter = place // 2
+    unless @@on
+      8.times { |i| (speeds + i.to_i64).value = 0 }
+      16.times { |i| (pins + i.to_i64).value = 0_u8 }
+      RP2350.restart RESETS_RESET_PWM_BITS
+      @@on = true
+    end
+    there = (pins + place.to_i64).value.to_i32
+    panic("these two pins share one PWM output: GP0 and GP16, GP1 and GP17, and so on") if there != 0 && there != pin + 1
+    now = (speeds + counter.to_i64).value
+    other = (pins + (place ^ 1).to_i64).value
+    panic("a pin and its neighbour, as GP14 and GP15, have one speed for PWM") if other != 0_u8 && now != speed
+    (pins + place.to_i64).value = (pin + 1).to_u8
+    (speeds + counter.to_i64).value = speed
+
+    divider = divider_of(speed)
+    output = Pwm.new(place, turns_of(speed))
+    at(counter, PWM_CH0_DIV_OFFSET).value = divider.to_u32 << 4
+    at(counter, PWM_CH0_TOP_OFFSET).value = (turns_of(speed) - 1).to_u32
+    output.turns = 0
+    at(counter, PWM_CH0_CSR_OFFSET).value = PWM_CH0_CSR_EN_BITS
+    Pin.connect pin, IO_BANK0_GPIO15_CTRL_FUNCSEL_VALUE_PWM_B_7, 0_u32
+    output
+  end
+
+  # The counter's clock is the processor's, divided until a round fits in 65535
+  # turns of it.
+  def self.divider_of(speed : Int32) : Int32
+    (CLOCK // speed + 65534) // 65535
+  end
+
+  def self.turns_of(speed : Int32) : Int32
+    CLOCK // divider_of(speed) // speed
+  end
+
+  CLOCK = 150000000
+
+  def self.speeds : Int32*
+    pointerof(@@speeds).as(Pointer(Int32))
+  end
+
+  def self.pins : UInt8*
+    pointerof(@@pins).as(Pointer(UInt8))
+  end
+
+  def self.at(counter : Int32, offset : UInt64) : Register
+    RP2350.at(PWM_BASE, offset &+ counter.to_u64 &* PWM_CH1_CSR_OFFSET)
+  end
+
+  def initialize(@place : Int32, @round : Int32)
+  end
+
+  # How much of the time the pin is on, 0 to 100.
+  def percent=(percent : Int32) : Nil
+    panic("PWM takes 0 to 100 percent") if percent < 0 || percent > 100
+    self.turns = (@round * percent + 50) // 100
+  end
+
+  # The same, finer: how much of 65535.
+  def share=(share : Int32) : Nil
+    panic("PWM takes a share of 0 to 65535") if share < 0 || share > 65535
+    self.turns = ((@round.to_i64 * share.to_i64 + 32767_i64) // 65535_i64).to_i32
+  end
+
+  # How long the pin is on each time.
+  def microseconds=(time : Int32) : Nil
+    speed = (Pwm.speeds + (@place // 2).to_i64).value
+    panic("a pulse of PWM is no longer than its round") if time < 0 || time.to_i64 * speed.to_i64 > 1000000_i64
+    self.turns = (@round.to_i64 * time.to_i64 * speed.to_i64 // 1000000_i64).to_i32
+  end
+
+  def off : Nil
+    self.turns = 0
+  end
+
+  # Takes effect when the round that runs is through, so that no pulse is cut.
+  def turns=(turns : Int32) : Nil
+    both = Pwm.at(@place // 2, PWM_CH0_CC_OFFSET)
+    half = @place % 2 == 0 ? 0 : 16
+    both.value = (both.value & ~(0xffff_u32 << half)) | (turns.to_u32 << half)
+  end
+end
+
+struct Pin
+  def self.pwm(number : Int32, speed : Int32 = 1000) : Pwm
+    bit_of number
+    Pwm.start(number, speed)
+  end
+end

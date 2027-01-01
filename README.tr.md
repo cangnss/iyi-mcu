@@ -101,6 +101,30 @@ end
 
 Panik yapan program ışığı hızlı yakıp söndürür.
 
+## Ayar düğmesi, parlaklık, servo
+
+```crystal
+knob = Pin.analog(26)
+light = Pin.pwm(LED)
+
+while true
+  light.share = knob.read * 16
+  wait 10
+end
+```
+
+`examples/knob.iyi` için bir ayar düğmesi (10 kOhm potansiyometre) gerekir: iki ucu 3V3 ve GND'ye, ortası GP26'ya. `examples/breathe.iyi` için karttan başka bir şey gerekmez.
+
+| Programda | Ne yapar? |
+|---|---|
+| `Pin.analog(26)` | Gerilim ölçen pin: GP26, GP27 ya da GP28 |
+| `knob.read`, `knob.millivolts` | 0-4095 ya da 0-3300: on altı ölçümün ortalaması |
+| `Pin.pwm(15)`, `Pin.pwm(15, 50)` | Hızla açılıp kapanan pin: saniyede 1000 ya da 50 kez |
+| `light.percent = 30` | Zamanın yüzde 30'unda açık. `light.share` aynı işi 0-65535 arasında yapar |
+| `servo.microseconds = 1500` | Her seferinde bu kadar süre açık, servonun istediği gibi |
+
+Bir pine asla 3,3 volttan fazlasını verme, çip bozulur. Pin tek başına motor çalıştıramaz, bunun için sürücü gerekir. GP14 ile GP15 gibi komşuların PWM hızı ortaktır, GP0 ile GP16'nın çıkışı ortaktır: fazlasını isteyen program panik yapar.
+
 ## Modbus cihazı
 
 Modbus, fabrikada sayaçların, sürücülerin ve PLC'lerin konuştuğu dildir. Yazdığın program böyle bir cihaz olabilir: `Modbus` sayıları tutar ve bilgisayara cevap verir.
@@ -192,7 +216,7 @@ Köprünün tek kuralı var: tanımadığı şeyi adını söyleyerek reddeder. 
 | `bridge/` | Kütüphane olarak iyi'nin derleyicisi ve LLVM metnini yazan bölüm |
 | `core/` | Her programda bulunanlar: `puts`, `times`, ondalıklı sayılar, register'lar, panik, açılış |
 | `arch/` | İşlemciye özel olanlar: ARM, RISC-V |
-| `chips/` | Çipe özel olanlar: saatler, pinler, zaman, USB, I2C, sıcaklık ölçer |
+| `chips/` | Çipe özel olanlar: saatler, pinler, zaman, USB, I2C, analog giriş, PWM, sıcaklık ölçer |
 | `parts/` | Her kartın kullanabildikleri: Modbus, BME280 |
 | `boards/` | Karta özel olanlar: belleği, ışığı |
 | `docs/embedded/tr/` | Bu işin başladığı inceleme |
@@ -211,7 +235,7 @@ Bedeli yer ve zamandır: Ondalıklı sayı kullanan program yaklaşık 5 KB büy
 
 - Gerçek kartta çalıştığını söylemek. Pico 2'nin adresleri Raspberry Pi'nin kendi dosyalarıyla karşılaştırıldı (`test/oracle/rp2350.sh`), programlar da başkasının yazdığı bir emülatörde çalıştı ([rp2350sim](https://github.com/akhenakh/rp2350sim)). Kartın kendisi henüz denenmedi.
 - USB ürünü olarak satılmak: Kendini tanıttığı numaralar [pid.codes'un](https://pid.codes/1209/0001/) deneme numaraları.
-- Her tür sensörü okumak: SPI, analog giriş ve PWM yok. I2C yalnızca Pico 2'de çalışıyor.
+- SPI konuşmak. Pinler, I2C, analog giriş ve PWM yalnızca Pico 2'de çalışıyor.
 - RS-485 üzerinden Modbus konuşmak.
 - Nesne oluşturmak: sınıfların `.new`'u, `Array`, `Hash` ve içinde `#{}` olan metinler bellek ister. Bunlar reddedilir.
 - Karekök, sinüs gibi `std/math` işlemleri. Dört işlem, karşılaştırma ve yuvarlama çalışıyor.

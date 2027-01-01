@@ -1,0 +1,20 @@
+# The light on the board grows brighter and darker, as if it breathed.
+# only: pico2
+light = Pin.pwm(LED)
+
+while true
+  101.times do |i|
+    light.share = bright(i)
+    wait 10
+  end
+  101.times do |i|
+    light.share = bright(100 - i)
+    wait 10
+  end
+end
+
+# The eye sees small steps in the dark and none in the bright: squared, they look
+# the same size.
+def bright(step : Int32) : Int32
+  step * step * 65535 // 10000
+end
