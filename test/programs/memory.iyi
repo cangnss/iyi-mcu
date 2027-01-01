@@ -1,0 +1,48 @@
+# The names ARM's compilers call to copy and clear memory, each one by itself.
+# Written as loops, LLVM saw a copy in them and had them call themselves.
+# only: qemu-cortex-m3 qemu-cortex-m33 pico2
+struct Room
+  @@bytes = uninitialized UInt8[64]
+
+  def self.at(i : Int32) : UInt8*
+    pointerof(@@bytes).as(Pointer(UInt8)) + i.to_i64
+  end
+
+  # The first byte is 1, the next 2, and so on.
+  def self.count : Nil
+    64.times { |i| at(i).value = (i + 1).to_u8 }
+  end
+
+  def self.show(from : Int32, count : Int32) : Nil
+    count.times do |i|
+      print " " if i > 0
+      print at(from + i).value.to_i32
+    end
+    puts ""
+  end
+end
+
+{% for known in ["", "4", "8"] %}
+  Room.count
+  __aeabi_memcpy{{ known.id }}(Room.at(32), Room.at(0), 16_u32)
+  Room.show 31, 18
+  __aeabi_memmove{{ known.id }}(Room.at(8), Room.at(0), 16_u32) # over itself
+  Room.show 7, 18
+  __aeabi_memset{{ known.id }}(Room.at(0), 9_u32, 200)
+  Room.show 0, 10
+  __aeabi_memclr{{ known.id }}(Room.at(0), 9_u32)
+  Room.show 0, 10
+{% end %}
+
+# => 32 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 49
+# => 8 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 25
+# => 200 200 200 200 200 200 200 200 200 2
+# => 0 0 0 0 0 0 0 0 0 2
+# => 32 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 49
+# => 8 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 25
+# => 200 200 200 200 200 200 200 200 200 2
+# => 0 0 0 0 0 0 0 0 0 2
+# => 32 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 49
+# => 8 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 25
+# => 200 200 200 200 200 200 200 200 200 2
+# => 0 0 0 0 0 0 0 0 0 2

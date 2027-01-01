@@ -96,21 +96,31 @@ end
 {% end %}
 
 # Arm's names for memcpy and the others; the numbers say what the caller knows
-# of the addresses. Its memset takes the count before the byte.
+# of the addresses. Its memset takes the count before the byte. In assembly,
+# because LLVM sees a copy in them otherwise and has them call themselves.
 {% for known in ["", "4", "8"] %}
+  @[Naked]
   fun __aeabi_memcpy{{ known.id }}(to : UInt8*, from : UInt8*, count : UInt32) : Nil
-    memcpy(to, from, count)
+    asm("b memcpy" :::: "volatile")
   end
 
+  @[Naked]
   fun __aeabi_memmove{{ known.id }}(to : UInt8*, from : UInt8*, count : UInt32) : Nil
-    memmove(to, from, count)
+    asm("b memmove" :::: "volatile")
   end
 
+  @[Naked]
   fun __aeabi_memset{{ known.id }}(to : UInt8*, count : UInt32, byte : Int32) : Nil
-    memset(to, byte, count)
+    asm("mov r3, r1
+         mov r1, r2
+         mov r2, r3
+         b memset" :::: "volatile")
   end
 
+  @[Naked]
   fun __aeabi_memclr{{ known.id }}(to : UInt8*, count : UInt32) : Nil
-    memset(to, 0, count)
+    asm("mov r2, r1
+         movs r1, #0
+         b memset" :::: "volatile")
   end
 {% end %}
